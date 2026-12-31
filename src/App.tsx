@@ -29,6 +29,9 @@ import {
   type EventItem,
 } from "./data"
 import { hasRequiredRole, type Role } from "./security"
+import { supabase } from "./supabaseClient"
+
+// Supabase is the source of truth for accounts, roster data, and events.
 
 type PublicPage = "home" | "events" | "brothers" | "contact"
 type MemberPage =
@@ -579,88 +582,107 @@ function Contact() {
 function LoginModal({
   close,
   login,
-  accounts,
-  brothers,
-  onCreateAccount,
 }: {
   close: () => void
-  login: (role: Exclude<Role, "public">, memberName?: string) => void
-  accounts: { username: string; password: string; realName: string; role: Exclude<Role, "public">; memberId?: string }[]
-  brothers: Brother[]
-  onCreateAccount: (account: { username: string; password: string; realName: string; role: Exclude<Role, "public">; memberId?: string }) => void
+  login: (role: Exclude<Role, "public">, memberName?: string, memberId?: string) => void
 }) {
   const [mode, setMode] = useState<"login" | "signup">("login")
-  const [fullName, setFullName] = useState("")
-  const [linkedMemberName, setLinkedMemberName] = useState("")
-  const [username, setUsername] = useState("")
+  const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [error, setError] = useState("")
-  const rosterNames = Array.from(new Set(brothers.map((member) => member.name).filter(Boolean))).sort()
+  const [loading, setLoading] = useState(false)
 
-  const handleSubmit = () => {
-    const safeUsername = username.trim()
-    const safePassword = password.trim()
-    const matchingAccount = accounts.find(
-      (account) =>
-        account.username.toLowerCase() === safeUsername.toLowerCase() &&
-        account.password === safePassword,
-    )
+  const loadSessionIdentity = async (userId: string) => {
+    const [{ data: roleRow }, { data: accountRow }] = await Promise.all([
+      supabase.from("roles").select("role").eq("user_id", userId).maybeSingle(),
+      supabase.from("member_accounts").select("member_id").eq("user_id", userId).maybeSingle(),
+    ])
 
-    if (mode === "login") {
-      if (matchingAccount) {
-        setError("")
-        login(matchingAccount.role, matchingAccount.realName)
-        return
-      }
+    const memberId = accountRow?.member_id as string | undefined
+    let memberName = "Brother"
 
-      setError("Incorrect username or password.")
+    if (memberId) {
+      const { data: memberRow } = await supabase
+        .from("members")
+        .select("full_name")
+        .eq("member_id", memberId)
+        .maybeSingle()
+      memberName = memberRow?.full_name || "Brother"
+    }
+
+    const nextRole = roleRow?.role === "admin"
+      ? "admin"
+      : roleRow?.role === "board"
+        ? "board"
+        : "brother"
+
+    login(nextRole, memberName, memberId)
+  }
+
+  const handleSubmit = async () => {
+    const safeEmail = email.trim().toLowerCase()
+    const safePassword = password
+
+    if (!safeEmail || !safePassword) {
+      setError("Enter your email and password.")
       return
     }
 
-    const cleanName = fullName.trim()
-    const linkedName = linkedMemberName.trim()
-    const rosterMatch = linkedMemberName
-      ? findBrotherMatch(brothers, linkedMemberName)
-      : cleanName
-        ? findBrotherMatch(brothers, cleanName)
-        : undefined
-
-    if (!rosterMatch) {
-      setError("Choose a real name from the chapter roster before creating an account.")
-      return
-    }
-
-    if (!safeUsername || !safePassword) {
-      setError("Please add your username and password to create your account.")
-      return
-    }
-
-    const usernameExists = accounts.some(
-      (account) => account.username.toLowerCase() === safeUsername.toLowerCase(),
-    )
-
-    if (usernameExists) {
-      setError("That username is already in use. Please choose another one.")
-      return
-    }
-
-    const finalName = rosterMatch?.name || cleanName || linkedName
-    const newAccount = {
-      username: safeUsername,
-      password: safePassword,
-      realName: finalName,
-      role: "brother" as const,
-      memberId: rosterMatch?.memberId,
-    }
-
-    onCreateAccount(newAccount)
+    setLoading(true)
     setError("")
-    login("brother", finalName)
+
+    try {
+      if (mode === "signup") {
+        const { data, error: signUpError } = await supabase.auth.signUp({
+          email: safeEmail,
+          password: safePassword,
+          options: {
+            emailRedirectTo: window.location.origin,
+          },
+        })
+
+        if (signUpError) throw signUpError
+
+        if (!data.session) {
+          setError("Account created. Check your email and verify it before signing in.")
+          setLoading(false)
+          return
+        }
+
+        const { error: claimError } = await supabase.rpc("claim_member_account")
+        if (claimError) throw claimError
+        await loadSessionIdentity(data.session.user.id)
+      } else {
+        const { data, error: signInError } = await supabase.auth.signInWithPassword({
+          email: safeEmail,
+          password: safePassword,
+        })
+
+        if (signInError) throw signInError
+
+        const { error: claimError } = await supabase.rpc("claim_member_account")
+        if (claimError) {
+          const { data: accountRow } = await supabase
+            .from("member_accounts")
+            .select("member_id")
+            .eq("user_id", data.user.id)
+            .maybeSingle()
+
+          if (!accountRow) throw claimError
+        }
+
+        await loadSessionIdentity(data.user.id)
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Authentication failed.")
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
     <div className="modal-backdrop" onMouseDown={close}>
-      <div className="login-modal" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="login-modal" onMouseDown={(event) => event.stopPropagation()}>
         <button className="modal-close" onClick={close}>
           <X size={19} />
         </button>
@@ -671,55 +693,17 @@ function LoginModal({
         <h2>{mode === "login" ? "Welcome back, brother." : "Create your chapter account."}</h2>
         <p>
           {mode === "login"
-            ? "Sign in with your chapter username and password."
-            : "Use your real name and a personal username and password to create your member profile."}
+            ? "Sign in with your chapter email and password."
+            : "Create an account with the same email listed in the chapter roster."}
         </p>
 
-        {mode === "signup" && (
-          <>
-            <label className="field">
-              <span>Link to saved chapter member</span>
-              <select
-                value={linkedMemberName}
-                onChange={(e) => {
-                  const nextValue = e.target.value
-                  setLinkedMemberName(nextValue)
-                  if (nextValue) {
-                    setFullName(nextValue)
-                  }
-                }}
-              >
-                <option value="">Select your saved roster name</option>
-                {rosterNames.map((name) => (
-                  <option value={name} key={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="field">
-              <span>Real full name</span>
-              <input
-                value={fullName}
-                onChange={(e) => {
-                  setFullName(e.target.value)
-                  if (e.target.value.trim()) {
-                    setLinkedMemberName("")
-                  }
-                }}
-                placeholder="Enter the name on the chapter roster"
-              />
-            </label>
-          </>
-        )}
-
         <label className="field">
-          <span>Username</span>
+          <span>Chapter email</span>
           <input
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            placeholder={mode === "login" ? "your.username" : "your.username"}
+            type="email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            placeholder="name@purdue.edu"
           />
         </label>
 
@@ -728,18 +712,25 @@ function LoginModal({
           <input
             type="password"
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(event) => setPassword(event.target.value)}
             placeholder="••••••••"
           />
         </label>
 
         {error && <div className="form-error">{error}</div>}
 
-        <button className="button" onClick={handleSubmit}>
-          {mode === "login" ? "Sign in" : "Create account"}
+        <button className="button" onClick={handleSubmit} disabled={loading}>
+          {loading ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}
         </button>
 
-        <button className="text-button" type="button" onClick={() => setMode(mode === "login" ? "signup" : "login")}>
+        <button
+          className="text-button"
+          type="button"
+          onClick={() => {
+            setMode(mode === "login" ? "signup" : "login")
+            setError("")
+          }}
+        >
           {mode === "login" ? "Need an account? Create one" : "Already have an account? Sign in"}
         </button>
       </div>
@@ -1751,121 +1742,203 @@ function ForbiddenPage({ requiredRole }: { requiredRole: "board" | "admin" }) {
   )
 }
 
-type MemberAccount = {
-  username: string
-  password: string
-  realName: string
-  role: Exclude<Role, "public">
-  memberId?: string
-}
-
-const STORAGE_KEYS = {
-  accounts: "kapi-member-accounts",
-  brothers: "kapi-member-roster",
-  families: "kapi-member-families",
-  events: "kapi-member-events",
-}
-
-const readStorage = <T,>(key: string, fallback: T): T => {
-  try {
-    const raw = localStorage.getItem(key)
-    return raw ? (JSON.parse(raw) as T) : fallback
-  } catch {
-    return fallback
-  }
-}
-
 export default function App() {
   const [publicPage, setPublicPage] = useState<PublicPage>("home")
   const [memberPage, setMemberPage] = useState<MemberPage>("dashboard")
   const [role, setRole] = useState<Role>("public")
   const [showLogin, setShowLogin] = useState(false)
   const [currentMemberId, setCurrentMemberId] = useState<string | null>(null)
-  const [currentMemberName, setCurrentMemberName] = useState<string>("Brother")
-  const [accounts, setAccounts] = useState<MemberAccount[]>(() => {
-    const stored = readStorage<MemberAccount[]>(STORAGE_KEYS.accounts, [])
-    return stored.filter(
-      (account) =>
-        !["brother", "board", "admin"].includes(account.username.toLowerCase()) &&
-        account.realName !== "Brother User" &&
-        account.realName !== "Board User" &&
-        account.realName !== "Admin User",
-    )
-  })
-  const [brothers, setBrothers] = useState<Brother[]>(() =>
-    readStorage<Brother[]>(STORAGE_KEYS.brothers, seedBrothers),
-  )
-  const [families, setFamilies] = useState(() =>
-    readStorage(STORAGE_KEYS.families, seedFamilies),
-  )
-  const [events, setEvents] = useState<EventItem[]>(() => {
-    const dummyEventNames = new Set([
-      "Fall Food Drive",
-      "Chapter Meeting",
-      "Legal Aid Fundraiser",
-      "Alumni Career Night",
-      "Campus Cleanup",
-    ])
-    return readStorage<EventItem[]>(STORAGE_KEYS.events, seedEvents).filter(
-      (event) => !dummyEventNames.has(event.name),
-    )
-  })
+  const [currentMemberName, setCurrentMemberName] = useState("Brother")
+  const [brothers, setBrothers] = useState<Brother[]>([])
+  const [families, setFamilies] = useState<{ name: string; symbol: string }[]>([])
+  const [events, setEvents] = useState<EventItem[]>([])
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.accounts, JSON.stringify(accounts))
-  }, [accounts])
+    let isMounted = true
 
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.brothers, JSON.stringify(brothers))
-  }, [brothers])
+    const loadPublicData = async () => {
+      const [{ data: publicRows }, { data: publicEvents }] = await Promise.all([
+        supabase.from("public_members").select("*"),
+        supabase.from("events").select("*").eq("type", "Public"),
+      ])
 
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.families, JSON.stringify(families))
-  }, [families])
+      if (!isMounted) return
 
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.events, JSON.stringify(events))
-  }, [events])
+      setBrothers((publicRows || []).map((row: any) => ({
+        memberId: row.public_id,
+        name: row.full_name,
+        family: row.family || "Unassigned",
+        symbol: row.symbol || "•",
+        major: row.majors || "TBD",
+        year: row.class_year || "TBD",
+        active: String(row.status || "").toLowerCase() !== "alumni",
+        points: 0,
+        pos: "50%",
+        schoolEmail: "",
+        personalEmail: "",
+        phone: "",
+        photoUrl: "",
+        bio: "",
+      })))
+
+      setEvents((publicEvents || []).map((row: any) => ({
+        month: row.month || "",
+        day: row.day || "",
+        name: row.name,
+        time: row.time || "",
+        place: row.place || "",
+        type: row.type,
+        detail: row.detail || "",
+      })))
+    }
+
+    const loadAuthenticatedData = async (session: any) => {
+      if (!session) {
+        setRole("public")
+        setCurrentMemberId(null)
+        setCurrentMemberName("Brother")
+        await loadPublicData()
+        return
+      }
+
+      const [{ data: roleRow }, { data: accountRow }, { data: directoryRows }, { data: familyRows }, { data: internalEvents }] = await Promise.all([
+        supabase.from("roles").select("role,approved").eq("user_id", session.user.id).maybeSingle(),
+        supabase.from("member_accounts").select("member_id").eq("user_id", session.user.id).maybeSingle(),
+        supabase.from("member_directory").select("*"),
+        supabase.from("families").select("name,symbol"),
+        supabase.from("events").select("*"),
+      ])
+
+      if (!isMounted) return
+
+      setBrothers(
+        (directoryRows || []).map((row: any) => {
+          return {
+            memberId: row.member_id,
+            name: row.display_name || row.full_name,
+            family: row.family || "Unassigned",
+            symbol: row.symbol || "•",
+            major: row.majors || "TBD",
+            year: row.class_year || row.graduation_date || "TBD",
+            active: String(row.status || "").toLowerCase() !== "alumni",
+            points: Number(row.points) || 0,
+            pos: "50%",
+            schoolEmail: row.school_email || "",
+            personalEmail: "",
+            phone: "",
+            photoUrl: "",
+            bio: row.bio || "",
+          }
+        }),
+      )
+
+      setFamilies((familyRows || []).map((row: any) => ({
+        name: row.name,
+        symbol: row.symbol || "•",
+      })))
+
+      setEvents((internalEvents || []).map((row: any) => ({
+        month: row.month || "",
+        day: row.day || "",
+        name: row.name,
+        time: row.time || "",
+        place: row.place || "",
+        type: row.type,
+        detail: row.detail || "",
+      })))
+
+      const nextRole: Exclude<Role, "public"> = roleRow?.approved
+        ? roleRow.role === "admin"
+          ? "admin"
+          : roleRow.role === "board"
+            ? "board"
+            : "brother"
+        : "brother"
+
+      setRole(nextRole)
+      setCurrentMemberId(accountRow?.member_id || null)
+
+      const ownRow = (directoryRows || []).find((row: any) => row.member_id === accountRow?.member_id)
+      if (ownRow) setCurrentMemberName(ownRow.display_name || ownRow.full_name || "Brother")
+    }
+
+    void loadPublicData()
+
+    supabase.auth.getSession().then(({ data }) => {
+      void loadAuthenticatedData(data.session)
+    })
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      void loadAuthenticatedData(session)
+    })
+
+    return () => {
+      isMounted = false
+      authListener.subscription.unsubscribe()
+    }
+  }, [])
 
   const handleSaveBrother = (
     updates: Partial<Brother>,
     memberIdToUpdate: string | null = null,
-    memberNameToUpdate?: string,
   ) => {
     setBrothers((current) =>
-      current.map((member) => {
-        const matchesById = memberIdToUpdate ? member.memberId === memberIdToUpdate : false
-        const matchesByName =
-          !matchesById &&
-          !!memberNameToUpdate &&
-          normalizeName(member.name) === normalizeName(memberNameToUpdate)
-
-        const matchesCurrentMember =
-          !matchesById &&
-          !matchesByName &&
-          !memberIdToUpdate &&
-          !memberNameToUpdate &&
-          normalizeName(member.name) === normalizeName(currentMemberName)
-
-        if (matchesById || matchesByName || matchesCurrentMember) {
-          return { ...member, ...updates }
-        }
-
-        return member
-      }),
+      current.map((member) =>
+        member.memberId === memberIdToUpdate ? { ...member, ...updates } : member,
+      ),
     )
+
+    if (memberIdToUpdate) {
+      void supabase.from("profiles").update({
+        preferred_name: updates.name,
+        bio: updates.bio ?? updates.notes,
+        personal_email: updates.personalEmail,
+        phone: updates.phone,
+        photo_crop: updates.photoCrop,
+      }).eq("member_id", memberIdToUpdate)
+
+      void supabase.from("members").update({
+        preferred_name: updates.name,
+        family: updates.family,
+        majors: updates.major,
+        graduation_date: updates.year,
+        notes: updates.notes,
+      }).eq("member_id", memberIdToUpdate)
+    }
   }
 
   const handleAddBrother = (brother: Brother) => {
     setBrothers((current) => [...current, brother])
+    void supabase.from("members").insert({
+      member_id: brother.memberId,
+      full_name: brother.name,
+      family: brother.family,
+      majors: brother.major,
+      graduation_date: brother.year,
+      email: brother.schoolEmail,
+      status: "active",
+      points: String(brother.points),
+      preferred_name: brother.name,
+      public_profile_consent: false,
+    })
   }
 
   const handleAddFamily = (family: { name: string; symbol: string }) => {
     setFamilies((current) => [...current, family])
+    void supabase.from("families").insert({ name: family.name, symbol: family.symbol })
   }
 
   const handleAddEvent = (event: EventItem) => {
     setEvents((current) => [...current, event])
+    void supabase.from("events").insert({
+      name: event.name,
+      month: event.month,
+      day: event.day,
+      time: event.time,
+      place: event.place,
+      type: event.type,
+      detail: event.detail,
+    })
   }
 
   const publicContent = useMemo(() => {
@@ -1873,15 +1946,16 @@ export default function App() {
     if (publicPage === "brothers") return <BrothersPublic brothers={brothers} />
     if (publicPage === "contact") return <Contact />
     return <Home setPage={setPublicPage} events={events} values={seedValues} />
-  }, [brothers, events, families, publicPage])
+  }, [brothers, events, publicPage])
 
-  if (role !== "public")
+  if (role !== "public") {
     return (
       <MemberShell
         role={role}
         page={memberPage}
         setPage={setMemberPage}
         logout={() => {
+          void supabase.auth.signOut()
           setRole("public")
           setPublicPage("home")
           setCurrentMemberId(null)
@@ -1898,6 +1972,7 @@ export default function App() {
         onAddEvent={handleAddEvent}
       />
     )
+  }
 
   return (
     <div>
@@ -1911,55 +1986,10 @@ export default function App() {
       {showLogin && (
         <LoginModal
           close={() => setShowLogin(false)}
-          accounts={accounts}
-          brothers={brothers}
-          onCreateAccount={(account) => {
-            const matchingBrother =
-              account.memberId
-                ? brothers.find((member) => member.memberId === account.memberId)
-                : findBrotherMatch(brothers, account.realName)
-
-            const createdMemberId = matchingBrother?.memberId ?? `M${String(brothers.length + 1).padStart(3, "0")}`
-
-            setAccounts((current) => [...current, { ...account, memberId: createdMemberId }])
-            setBrothers((currentBrothers) => {
-              if (matchingBrother) return currentBrothers
-
-              return [
-                ...currentBrothers,
-                {
-                  memberId: createdMemberId,
-                  name: account.realName,
-                  family: "Unassigned",
-                  symbol: "•",
-                  major: "Undecided",
-                  year: "TBD",
-                  active: true,
-                  points: 0,
-                  pos: "50%",
-                  schoolEmail: account.username.includes("@")
-                    ? account.username
-                    : `${account.username.toLowerCase()}@purdue.edu`,
-                  personalEmail: "",
-                  phone: "",
-                  photoUrl: "",
-                },
-              ]
-            })
-            setCurrentMemberId(createdMemberId)
-            setCurrentMemberName(account.realName)
-          }}
-          login={(nextRole, memberName) => {
-            const accountMatch = accounts.find(
-              (account) => account.realName === (memberName || account.realName),
-            )
-            const matchingBrother =
-              findBrotherMatch(brothers, memberName || accountMatch?.realName) ??
-              (accountMatch?.memberId ? brothers.find((member) => member.memberId === accountMatch.memberId) : undefined)
-
+          login={(nextRole, memberName, memberId) => {
             setRole(nextRole)
-            setCurrentMemberId(accountMatch?.memberId ?? matchingBrother?.memberId ?? null)
-            setCurrentMemberName(memberName || accountMatch?.realName || matchingBrother?.name || "Brother")
+            setCurrentMemberId(memberId || null)
+            setCurrentMemberName(memberName || "Brother")
             setShowLogin(false)
             setMemberPage("dashboard")
           }}
