@@ -1,5 +1,7 @@
 {
-  "description": "A public Purdue KAPI site for exploring chapter values, events, and brothers, plus a private dashboard for members to manage profiles, events, points, and alumni families.",
+  "title": "Kappa Alpha Pi | Purdue University",
+  "description": "A pre-law fraternity at Purdue University built on service, scholarship, and enduring brotherhood. Explore the chapter, recruitment, executive board, events, and member portal.",
+  "language": "en",
   "robots": {
     "index": false
   },

@@ -32,6 +32,7 @@ export type Brother = {
   committeeTeam?: string
   isFounder?: boolean
   publicProfileConsent?: boolean
+  practiceInterest?: string
 }
 
 export type EventItem = {
@@ -44,6 +45,33 @@ export type EventItem = {
   place: string
   type: "Public" | "Internal"
   detail: string
+}
+
+export type PublicPage = "home" | "recruitment" | "events" | "brothers" | "contact"
+
+export type MemberPage =
+  | "dashboard"
+  | "events"
+  | "families"
+  | "profile"
+  | "admin"
+  | "settings"
+
+export type LineageEdge = { bigMemberId: string; littleMemberId: string }
+
+export type LineageAction = "add" | "remove"
+
+export type MemberAdminDraft = {
+  name: string
+  family: string
+  major: string
+  year: string
+  schoolEmail: string
+  status: string
+  points: number
+  boardPosition: string
+  committeeTeam: string
+  practiceInterest: string
 }
 
 // Public-facing chapter copy, not member or event records.
