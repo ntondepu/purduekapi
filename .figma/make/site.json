@@ -1,0 +1,10 @@
+{
+  "description": "A public Purdue KAPI site for exploring chapter values, events, and brothers, plus a private dashboard for members to manage profiles, events, points, and alumni families.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

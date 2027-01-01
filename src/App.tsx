@@ -3,9 +3,10 @@ import {
   ArrowRight,
   CalendarDays,
   Check,
-  ChevronDown,
   Clock3,
   ExternalLink,
+  Eye,
+  EyeOff,
   LayoutDashboard,
   LockKeyhole,
   Mail,
@@ -21,13 +22,10 @@ import {
   X,
 } from "lucide-react"
 import {
-  initialBrothers,
-  initialEvents,
-  initialFamilies,
   initialValues,
   type Brother,
   type EventItem,
-} from "./data"
+} from "./data.ts"
 import { hasRequiredRole, type Role } from "./security"
 import { supabase } from "./supabaseClient"
 
@@ -42,24 +40,28 @@ type MemberPage =
   | "admin"
   | "settings"
 
-const seedFamilies = initialFamilies
-const seedBrothers = initialBrothers
-const seedEvents = initialEvents
-const seedValues = initialValues
+type LineageEdge = { bigMemberId: string; littleMemberId: string }
+type LineageAction = "add" | "remove"
+type MemberAdminDraft = {
+  name: string
+  family: string
+  major: string
+  year: string
+  schoolEmail: string
+  status: string
+  points: number
+  boardPosition: string
+  committeeTeam: string
+}
 
 const normalizeName = (value: string) =>
   value.trim().replace(/\s+/g, " ").toLowerCase()
 
-const findBrotherMatch = (brothers: Brother[], name?: string, memberId?: string | null) => {
-  if (memberId) {
-    return brothers.find((member) => member.memberId === memberId)
-  }
+const isActiveStatus = (value: unknown) =>
+  ["active", "current", "active member", "undergraduate"].includes(String(value ?? "").trim().toLowerCase())
 
-  if (!name) return undefined
-
-  const normalized = normalizeName(name)
-  return brothers.find((member) => normalizeName(member.name) === normalized)
-}
+const isAlumniStatus = (value: unknown) =>
+  ["alumni", "alumnus", "alumna", "graduate"].includes(String(value ?? "").trim().toLowerCase())
 
 function Logo({ light = false }: { light?: boolean }) {
   return (
@@ -105,14 +107,15 @@ function Avatar({
         transform: `scale(${imageCrop.zoom})`,
       }
     : { objectPosition: `${pos} 35%` }
+  const initials = name.trim().split(/\s+/).slice(0, 2).map((part) => part[0] || "").join("").toUpperCase()
 
   return (
     <div className={`avatar ${large ? "avatar-large" : ""}`}>
-      <img
-        src={imageUrl || "/assets/kapi-brothers.png"}
-        alt={`${name}, Kappa Alpha Pi brother`}
-        style={cropStyle}
-      />
+      {imageUrl ? (
+        <img src={imageUrl} alt={`${name}, Kappa Alpha Pi brother`} style={cropStyle} />
+      ) : (
+        <span className="avatar-initials" role="img" aria-label={`${name} profile image not set`}>{initials}</span>
+      )}
     </div>
   )
 }
@@ -196,13 +199,21 @@ function Footer({ setPage }: { setPage: (p: PublicPage) => void }) {
         </div>
         <div>
           <span className="eyebrow light">Get in touch</span>
-          <a className="footer-email" href="mailto:kapi@purdue.edu">
-            kapi@purdue.edu <ArrowRight size={16} />
+          <a className="footer-email" href="mailto:kapipurdue@gmail.com">
+            kapipurdue@gmail.com <ArrowRight size={16} />
           </a>
+          <div className="footer-socials">
+            <a href="https://www.instagram.com/purduekapi/" target="_blank" rel="noopener noreferrer" aria-label="KAPi Purdue on Instagram">
+              <span className="social-glyph" aria-hidden="true">◎</span> <span>Instagram</span>
+            </a>
+            <a href="https://www.linkedin.com/company/purduekapi/home/?viewAsMember=true" target="_blank" rel="noopener noreferrer" aria-label="KAPi Purdue on LinkedIn">
+              <span className="social-glyph social-glyph-linkedin" aria-hidden="true">in</span> <span>LinkedIn</span>
+            </a>
+          </div>
         </div>
       </div>
       <div className="footer-bottom">
-        <span>© 2026 Kappa Alpha Pi — Purdue University</span>
+        <span>© {new Date().getFullYear()} Kappa Alpha Pi — Purdue University</span>
         <span>West Lafayette, Indiana</span>
       </div>
     </footer>
@@ -349,7 +360,7 @@ function Home({
         </div>
         {events.filter((e) => e.type === "Public").length === 0 ? (
           <div className="member-card">
-            <p>All official chapter updates are managed in the internal calendar.</p>
+            <p>No public events are listed right now.</p>
           </div>
         ) : (
           <div className="event-list">
@@ -382,8 +393,6 @@ function Home({
 }
 
 function EventsPublic({ events }: { events: EventItem[] }) {
-  const internalCalendarUrl =
-    "https://calendar.google.com/calendar/u/3?cid=a2FwaXB1cmR1ZUBnbWFpbC5jb20"
   const publicEvents = events.filter((e) => e.type === "Public")
 
   return (
@@ -392,22 +401,18 @@ function EventsPublic({ events }: { events: EventItem[] }) {
         <span className="eyebrow">On the calendar</span>
         <h1>Chapter events.</h1>
         <p>
-          All official chapter events are managed through the internal chapter
-          calendar.
+          Public programs and events shared by the chapter.
         </p>
       </section>
       <section className="section compact-section">
         {publicEvents.length === 0 ? (
-          <div className="member-card">
+          <div className="events-empty-card">
+            <CalendarDays size={30} />
             <h2>No public events right now.</h2>
-            <p>All chapter updates and events live in the internal Google Calendar.</p>
-            <button
-              className="button"
-              type="button"
-              onClick={() => window.open(internalCalendarUrl, "_blank", "noopener,noreferrer")}
-            >
-              Open chapter calendar
-            </button>
+            <p>There are no public events to display at this time. For chapter event questions, contact the Purdue chapter.</p>
+            <a className="button" href="mailto:kapipurdue@gmail.com?subject=KAPi%20Purdue%20event%20inquiry">
+              Ask about events <ArrowRight size={16} />
+            </a>
           </div>
         ) : (
           <div className="event-list">
@@ -426,53 +431,19 @@ function BrothersPublic({
 }: {
   brothers: Brother[]
 }) {
-  const boardPositions = [
-    { name: "Kashmala Khan", title: "President" },
-    { name: "Keri Ann Chlystun", title: "Executive VP of Operations" },
-    { name: "Abbie Madlem", title: "VP, Membership Team" },
-    { name: "Tanya Patel", title: "Membership Team" },
-    { name: "Kenzie Chesser", title: "Membership Team", displayName: "Makenzie Chesser" },
-    { name: "Henry Morrow", title: "VP, Recruitment Team" },
-    { name: "Nate O'Brien", title: "Recruitment Team" },
-    { name: "Misri Shah", title: "Recruitment Team" },
-    { name: "Richard de la Cruz", title: "Recruitment Team" },
-    { name: "Anna Lindsey", title: "VP, Programming Team" },
-    { name: "Lucy Liu", title: "Programming Team" },
-    { name: "Christine Zheng", title: "Programming Team" },
-    { name: "Elle Xiong", title: "VP, Communications Team" },
-    { name: "Nakshatra Tondepu", title: "Communications Team" },
-    { name: "Aditya Anand", title: "VP, Finance Team" },
-    { name: "Aiden Xu", title: "Finance Team" },
-    { name: "Phil Salvador", title: "VP of DEI", displayName: "Philip Salvador" },
-  ]
+  const [query, setQuery] = useState("")
+  const matchesQuery = (brother: Brother) =>
+    normalizeName(`${brother.name} ${brother.major} ${brother.boardPosition || ""} ${brother.committeeTeam || ""}`)
+      .includes(normalizeName(query))
 
-  const founderNames = new Set(["Kashmala Khan", "Jake Hirshbeck"])
-  const boardNames = new Set(boardPositions.map((member) => member.name))
-
-  const boardMembers = boardPositions
-    .map((entry) => {
-      const brother =
-        brothers.find((b) => b.name === entry.name) ||
-        brothers.find((b) => b.name === entry.displayName) ||
-        brothers.find((b) => normalizeName(b.name) === normalizeName(entry.name)) ||
-        brothers.find((b) => normalizeName(b.name) === normalizeName(entry.displayName || entry.name))
-
-      if (!brother) return null
-
-      return {
-        ...brother,
-        role: entry.title,
-        displayName: entry.displayName || brother.name,
-      }
-    })
-    .filter(Boolean) as (Brother & { role: string; displayName?: string })[]
-
-  const activeMembers = brothers
-    .filter((brother) => brother.active && !boardNames.has(brother.name))
-    .map((brother) => ({ ...brother, role: brother.major || "Active member" }))
+  const boardMembers = brothers.filter((brother) => brother.boardPosition && matchesQuery(brother))
+  const boardIds = new Set(boardMembers.map((brother) => brother.memberId))
+  const activeMembers = brothers.filter(
+    (brother) => brother.active && !boardIds.has(brother.memberId) && matchesQuery(brother),
+  )
 
   const alumniMembers = brothers
-    .filter((brother) => !brother.active)
+    .filter((brother) => isAlumniStatus(brother.status) && matchesQuery(brother))
     .sort((a, b) => {
       if (a.name === "Jake Hirshbeck") return 1
       if (b.name === "Jake Hirshbeck") return -1
@@ -480,7 +451,6 @@ function BrothersPublic({
     })
 
   const renderBrotherCard = (brother: Brother & { role?: string; displayName?: string }) => {
-    const isFounder = founderNames.has(brother.name)
     const displayName = brother.displayName || brother.name
     return (
       <article className="brother-card" key={brother.name}>
@@ -494,10 +464,11 @@ function BrothersPublic({
         <div>
           <h3>
             {displayName}
-            {isFounder && <Tag tone="gray">FOUNDER</Tag>}
+            {brother.isFounder && <Tag tone="gray">FOUNDER</Tag>}
           </h3>
           <p>
             {brother.role || brother.major || "Brother"}
+            {brother.committeeTeam && <span className="member-team"> · {brother.committeeTeam}</span>}
           </p>
         </div>
       </article>
@@ -512,6 +483,31 @@ function BrothersPublic({
         <p>Get to know the people shaping Kappa Alpha Pi at Purdue.</p>
       </section>
 
+      {brothers.length === 0 ? (
+        <section className="section compact-section">
+          <div className="directory-empty-card">
+            <UsersRound size={28} />
+            <h2>Member profiles are being updated</h2>
+            <p>Profiles appear here when members choose to share them publicly. The private chapter directory is available after member sign-in.</p>
+            <a className="button" href="mailto:kapipurdue@gmail.com?subject=KAPi%20Purdue%20membership%20inquiry">
+              Contact the chapter <ArrowRight size={16} />
+            </a>
+          </div>
+        </section>
+      ) : (
+        <>
+      <section className="section compact-section directory-section">
+        <label className="search-box directory-search">
+          <Search size={16} aria-hidden="true" />
+          <input
+            aria-label="Search public members"
+            placeholder="Search people, roles, or teams"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+      </section>
+
       <section className="section compact-section">
         <div className="card-heading">
           <div>
@@ -520,7 +516,8 @@ function BrothersPublic({
           </div>
         </div>
         <div className="brother-grid public-grid">
-          {boardMembers.map((brother) => renderBrotherCard({ ...brother, role: brother.role }))}
+          {boardMembers.map((brother) => renderBrotherCard({ ...brother, role: brother.boardPosition }))}
+          {boardMembers.length === 0 && <p className="empty-state">No consented board profiles match your search.</p>}
         </div>
       </section>
 
@@ -533,6 +530,7 @@ function BrothersPublic({
         </div>
         <div className="brother-grid public-grid">
           {activeMembers.map((brother) => renderBrotherCard(brother))}
+          {activeMembers.length === 0 && <p className="empty-state">No consented active profiles match your search.</p>}
         </div>
       </section>
 
@@ -545,8 +543,11 @@ function BrothersPublic({
         </div>
         <div className="brother-grid public-grid">
           {alumniMembers.map((brother) => renderBrotherCard({ ...brother, role: brother.major || "Alumni brother" }))}
+          {alumniMembers.length === 0 && <p className="empty-state">No consented alumni profiles match your search.</p>}
         </div>
       </section>
+        </>
+      )}
     </main>
   )
 }
@@ -562,17 +563,29 @@ function Contact() {
           Alpha Pi? Reach out to our chapter.
         </p>
       </section>
-      <section className="contact-card">
+      <section className="contact-card social-contact">
         <div>
           <Mail size={25} />
           <span className="eyebrow">General inquiries</span>
-          <a href="mailto:kapi@purdue.edu">kapi@purdue.edu</a>
+          <a href="mailto:kapipurdue@gmail.com">kapipurdue@gmail.com</a>
+          <p>Recruitment, event, and partnership questions are welcome.</p>
+          <a className="button contact-link" href="mailto:kapipurdue@gmail.com?subject=KAPi%20Purdue%20inquiry">
+            Email the chapter <ArrowRight size={16} />
+          </a>
         </div>
         <div>
           <MapPin size={25} />
           <span className="eyebrow">Our campus</span>
           <strong>Purdue University</strong>
           <p>West Lafayette, Indiana</p>
+        </div>
+        <div>
+          <span className="social-glyph social-glyph-large" aria-hidden="true">◎</span>
+          <span className="eyebrow">Follow the chapter</span>
+          <a href="https://www.instagram.com/purduekapi/" target="_blank" rel="noopener noreferrer">@purduekapi</a>
+          <a className="social-link" href="https://www.linkedin.com/company/purduekapi/home/?viewAsMember=true" target="_blank" rel="noopener noreferrer">
+            <span className="social-glyph social-glyph-linkedin" aria-hidden="true">in</span> KAPi Purdue on LinkedIn <ExternalLink size={14} />
+          </a>
         </div>
       </section>
     </main>
@@ -589,34 +602,43 @@ function LoginModal({
   const [mode, setMode] = useState<"login" | "signup">("login")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
+  const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(false)
+  const [verificationPending, setVerificationPending] = useState(false)
 
   const loadSessionIdentity = async (userId: string) => {
-    const [{ data: roleRow }, { data: accountRow }] = await Promise.all([
-      supabase.from("roles").select("role").eq("user_id", userId).maybeSingle(),
+    const [roleResult, accountResult] = await Promise.all([
+      supabase.from("roles").select("role,approved").eq("user_id", userId).maybeSingle(),
       supabase.from("member_accounts").select("member_id").eq("user_id", userId).maybeSingle(),
     ])
+    if (roleResult.error) throw roleResult.error
+    if (accountResult.error) throw accountResult.error
+    const roleRow = roleResult.data
+    const accountRow = accountResult.data
+    if (roleRow?.approved !== true || !accountRow?.member_id) {
+      throw new Error("This account is not approved or linked to a chapter roster record. Contact the chapter administrator.")
+    }
 
     const memberId = accountRow?.member_id as string | undefined
-    let memberName = "Brother"
-
-    if (memberId) {
-      const { data: memberRow } = await supabase
-        .from("members")
-        .select("full_name")
-        .eq("member_id", memberId)
-        .maybeSingle()
-      memberName = memberRow?.full_name || "Brother"
-    }
+    const { data: memberRow, error: memberError } = await supabase
+      .from("member_directory")
+      .select("display_name,full_name")
+      .eq("member_id", memberId)
+      .maybeSingle()
+    if (memberError) throw memberError
+    if (!memberRow) throw new Error("The linked roster record could not be found.")
 
     const nextRole = roleRow?.role === "admin"
       ? "admin"
       : roleRow?.role === "board"
         ? "board"
-        : "brother"
+        : roleRow?.role === "member"
+          ? "brother"
+          : null
+    if (!nextRole) throw new Error("This account has no recognized chapter role.")
 
-    login(nextRole, memberName, memberId)
+    login(nextRole, memberRow.display_name || memberRow.full_name || "Brother", memberId)
   }
 
   const handleSubmit = async () => {
@@ -644,8 +666,8 @@ function LoginModal({
         if (signUpError) throw signUpError
 
         if (!data.session) {
-          setError("Account created. Check your email and verify it before signing in.")
-          setLoading(false)
+          setVerificationPending(true)
+          setError("Account created. Email verification is required before signing in. If the message does not arrive, Supabase SMTP delivery may need configuration.")
           return
         }
 
@@ -709,15 +731,65 @@ function LoginModal({
 
         <label className="field">
           <span>Password</span>
-          <input
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            placeholder="••••••••"
-          />
+          <span className="password-field">
+            <input
+              type={showPassword ? "text" : "password"}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="Enter your password"
+              autoComplete={mode === "login" ? "current-password" : "new-password"}
+            />
+            <button
+              type="button"
+              className="password-toggle"
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              onClick={() => setShowPassword((visible) => !visible)}
+            >
+              {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+            </button>
+          </span>
         </label>
 
         {error && <div className="form-error">{error}</div>}
+
+        {mode === "login" && (
+          <button
+            className="text-button"
+            type="button"
+            disabled={loading || !email.trim()}
+            onClick={async () => {
+              setLoading(true)
+              setError("")
+              const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+                redirectTo: window.location.origin,
+              })
+              setLoading(false)
+              setError(resetError ? resetError.message : "Password reset email sent. Check your inbox.")
+            }}
+          >
+            Forgot password?
+          </button>
+        )}
+
+        {verificationPending && mode === "signup" && (
+          <button
+            className="text-button"
+            type="button"
+            disabled={loading || !email.trim()}
+            onClick={async () => {
+              setLoading(true)
+              const { error: resendError } = await supabase.auth.resend({
+                type: "signup",
+                email: email.trim().toLowerCase(),
+                options: { emailRedirectTo: window.location.origin },
+              })
+              setLoading(false)
+              setError(resendError ? resendError.message : "Verification resend requested. Check your inbox and spam folder.")
+            }}
+          >
+            Resend verification email
+          </button>
+        )}
 
         <button className="button" onClick={handleSubmit} disabled={loading}>
           {loading ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}
@@ -729,6 +801,7 @@ function LoginModal({
           onClick={() => {
             setMode(mode === "login" ? "signup" : "login")
             setError("")
+            setVerificationPending(false)
           }}
         >
           {mode === "login" ? "Need an account? Create one" : "Already have an account? Sign in"}
@@ -764,13 +837,21 @@ function MemberShell({
   logout,
   brothers,
   families,
+  lineage,
   events,
+  dataError,
+  dataLoading,
   memberId,
   memberName,
   onSaveBrother,
   onAddBrother,
+  onUpdateBrother,
+  onArchiveBrother,
   onAddFamily,
   onAddEvent,
+  onUpdateEvent,
+  onDeleteEvent,
+  onSetLineage,
 }: {
   role: Exclude<Role, "public">
   page: MemberPage
@@ -778,13 +859,21 @@ function MemberShell({
   logout: () => void
   brothers: Brother[]
   families: { name: string; symbol: string }[]
+  lineage: LineageEdge[]
   events: EventItem[]
+  dataError: string
+  dataLoading: boolean
   memberId: string | null
   memberName: string
-  onSaveBrother: (updates: Partial<Brother>, memberId?: string | null, memberName?: string) => void
-  onAddBrother: (brother: Brother) => void
-  onAddFamily: (family: { name: string; symbol: string }) => void
-  onAddEvent: (event: EventItem) => void
+  onSaveBrother: (updates: Partial<Brother>, memberId?: string | null, memberName?: string, photoFile?: File | null) => Promise<void>
+  onAddBrother: (brother: Brother) => Promise<void>
+  onUpdateBrother: (memberId: string, draft: MemberAdminDraft) => Promise<void>
+  onArchiveBrother: (memberId: string) => Promise<void>
+  onAddFamily: (family: { name: string; symbol: string }) => Promise<void>
+  onAddEvent: (event: EventItem) => Promise<void>
+  onUpdateEvent: (event: EventItem) => Promise<void>
+  onDeleteEvent: (eventId: string) => Promise<void>
+  onSetLineage: (bigMemberId: string, littleMemberId: string, action: LineageAction) => Promise<void>
 }) {
   const allowedNav = memberNav.filter((item) =>
     item.minRole ? hasRequiredRole(role, item.minRole) : true,
@@ -846,7 +935,10 @@ function MemberShell({
             ))}
           </select>
         </div>
-        {page === "dashboard" && (
+        {dataError && <p className="data-error" role="alert">Chapter data could not be loaded: {dataError}</p>}
+        {dataLoading ? (
+          <div className="app-loading"><span>Loading chapter data…</span></div>
+        ) : page === "dashboard" && (
           <Dashboard
             setPage={setPage}
             role={role}
@@ -855,28 +947,34 @@ function MemberShell({
             memberName={memberName}
           />
         )}
-        {page === "events" && <InternalEvents role={role} events={events} />}
-        {page === "families" && <FamilyPage brothers={brothers} families={families} />}
-        {page === "profile" && currentBrother && (
+        {!dataLoading && page === "events" && <InternalEvents events={events} />}
+        {!dataLoading && page === "families" && <FamilyPage brothers={brothers} families={families} lineage={lineage} />}
+        {!dataLoading && page === "profile" && currentBrother && (
           <Profile
             role={role}
             brother={currentBrother}
             families={families}
-            onSave={(updates) => onSaveBrother(updates, memberId, currentBrother.name)}
+            onSave={(updates, photoFile) => onSaveBrother(updates, memberId, currentBrother.name, photoFile)}
           />
         )}
-        {page === "admin" && (
+        {!dataLoading && page === "admin" && (
           <BoardAdmin
             role={role}
             brothers={brothers}
             families={families}
             events={events}
             onAddBrother={onAddBrother}
+            onUpdateBrother={onUpdateBrother}
+            onArchiveBrother={onArchiveBrother}
             onAddFamily={onAddFamily}
             onAddEvent={onAddEvent}
+            onUpdateEvent={onUpdateEvent}
+            onDeleteEvent={onDeleteEvent}
+            lineage={lineage}
+            onSetLineage={onSetLineage}
           />
         )}
-        {page === "settings" && <AdminSettings role={role} />}
+        {!dataLoading && page === "settings" && <AdminSettings role={role} />}
       </div>
     </div>
   )
@@ -918,13 +1016,19 @@ function Dashboard({
   events: EventItem[]
   memberName: string
 }) {
+  const [query, setQuery] = useState("")
   const canSeePersonalContact = hasRequiredRole(role, "board")
   const displayName = memberName || "Brother"
+  const todayLabel = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric" }).format(new Date())
+  const filteredBrothers = brothers.filter((brother) =>
+    normalizeName(`${brother.name} ${brother.major} ${brother.family} ${brother.year}`)
+      .includes(normalizeName(query)),
+  )
 
   return (
     <main className="member-main">
       <MemberHeading
-        eyebrow="Monday, October 13"
+        eyebrow={todayLabel}
         title={`Welcome back, ${displayName.split(" ")[0] || "brother"}.`}
         description="Here’s what’s happening around the chapter."
         action={
@@ -972,18 +1076,21 @@ function Dashboard({
           </div>
           <div className="search-box">
             <Search size={15} />
-            <input aria-label="Search brothers" placeholder="Search brothers" />
+            <input
+              aria-label="Search brothers"
+              placeholder="Search brothers"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
           </div>
         </div>
         <div className="directory-grid">
-          {brothers.map((b) => (
+          {filteredBrothers.map((b) => (
             <article className="directory-card" key={b.name}>
               <Avatar name={b.name} pos={b.pos} imageUrl={b.photoUrl} imageCrop={b.photoCrop} />
               <h3>{b.name}</h3>
-              <p>
-                {b.major} · {b.year}
-              </p>
-              <p>{b.schoolEmail}</p>
+              <p>{[b.major, b.year].filter(Boolean).join(" · ") || "Member details not provided"}</p>
+              {b.schoolEmail && <p>{b.schoolEmail}</p>}
               {canSeePersonalContact && <p>{b.personalEmail}</p>}
               {canSeePersonalContact && <p>{b.phone}</p>}
               <div>
@@ -993,11 +1100,12 @@ function Dashboard({
                     <strong>{b.points} pts</strong>
                   </>
                 ) : (
-                  <Tag tone="gray">Inactive</Tag>
+                  <Tag tone="gray">{b.status || "Status unknown"}</Tag>
                 )}
               </div>
             </article>
           ))}
+          {filteredBrothers.length === 0 && <p className="empty-state">No members match “{query}”.</p>}
         </div>
       </section>
     </main>
@@ -1005,10 +1113,8 @@ function Dashboard({
 }
 
 function InternalEvents({
-  role,
   events,
 }: {
-  role: Exclude<Role, "public">
   events: EventItem[]
 }) {
   const [filter, setFilter] = useState("All")
@@ -1016,7 +1122,6 @@ function InternalEvents({
     "https://calendar.google.com/calendar/u/3?cid=a2FwaXB1cmR1ZUBnbWFpbC5jb20"
   const shown =
     filter === "All" ? events : events.filter((e) => e.type === filter)
-  const canEditEvents = hasRequiredRole(role, "board")
 
   return (
     <main className="member-main">
@@ -1048,38 +1153,11 @@ function InternalEvents({
             ))}
           </div>
           <div className="event-list internal-events">
-            {shown.map((e) => (
+            {shown.length ? shown.map((e) => (
               <EventRow event={e} key={e.name} />
-            ))}
+            )) : <p className="empty-state">No events are stored for this filter.</p>}
           </div>
         </section>
-        {canEditEvents && (
-          <section className="member-card add-event">
-            <span className="eyebrow">Board tools</span>
-            <h2>Add an event</h2>
-            <p>New events default to chapter-only visibility.</p>
-            <label>
-              Event name
-              <input placeholder="e.g. Alumni dinner" />
-            </label>
-            <label>
-              Date
-              <input type="date" />
-            </label>
-            <label>
-              Location
-              <input placeholder="Building or address" />
-            </label>
-            <label>
-              Who can see it
-              <select defaultValue="Internal only">
-                <option>Internal only</option>
-                <option>Public</option>
-              </select>
-            </label>
-            <button className="button">Add to calendar</button>
-          </section>
-        )}
       </div>
     </main>
   )
@@ -1094,9 +1172,12 @@ function Profile({
   role: Exclude<Role, "public">
   brother: Brother
   families: { name: string; symbol: string }[]
-  onSave: (updates: Partial<Brother>) => void
+  onSave: (updates: Partial<Brother>, photoFile?: File | null) => Promise<void>
 }) {
   const [saved, setSaved] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState("")
+  const [photoFile, setPhotoFile] = useState<File | null>(null)
   const [photoPreview, setPhotoPreview] = useState(brother?.photoUrl || "")
   const [photoCrop, setPhotoCrop] = useState<{
     zoom: number
@@ -1108,12 +1189,22 @@ function Profile({
   const handlePhotoUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
     if (!file) return
+    if (!file.type.startsWith("image/")) {
+      setSaveError("Choose an image file to update your profile photo.")
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setSaveError("Choose an image smaller than 5 MB.")
+      return
+    }
 
     const reader = new FileReader()
     reader.onload = () => {
       const result = String(reader.result || "")
       setPhotoPreview(result)
       setPhotoCrop({ zoom: 1.2, x: 50, y: 50 })
+      setPhotoFile(file)
+      setSaveError("")
     }
     reader.readAsDataURL(file)
   }
@@ -1123,30 +1214,33 @@ function Profile({
       <MemberHeading
         eyebrow="Member record"
         title="My profile"
-        description="Keep your chapter and alumni information accurate."
+        description="Update your preferred name, contact details, bio, and photo. Roster-managed fields are read-only here."
       />
       <form
         className="member-card profile-form"
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault()
           const form = new FormData(e.currentTarget)
           const updates: Partial<Brother> = {
             name: String(form.get("full_name") ?? brother.name),
-            family: String(form.get("family") ?? brother.family),
-            major: String(form.get("major") ?? brother.major),
-            schoolEmail: String(form.get("school_email") ?? brother.schoolEmail),
             personalEmail: String(form.get("personal_email") ?? brother.personalEmail),
             phone: String(form.get("phone") ?? brother.phone),
-            year: String(form.get("grad_date") ?? brother.year),
-            active: Boolean(form.get("still_in_school") !== null),
-            photoUrl: photoPreview || brother.photoUrl || "",
             photoCrop,
             bio: String(form.get("notes") ?? brother.bio ?? ""),
-            notes: String(form.get("notes") ?? brother.notes ?? ""),
           }
-          onSave(updates)
-          setSaved(true)
-          setTimeout(() => setSaved(false), 2500)
+          setSaving(true)
+          setSaveError("")
+          setSaved(false)
+          try {
+            await onSave(updates, photoFile)
+            setPhotoFile(null)
+            setSaved(true)
+            window.setTimeout(() => setSaved(false), 2500)
+          } catch (error) {
+            setSaveError(error instanceof Error ? error.message : "Unable to save profile changes.")
+          } finally {
+            setSaving(false)
+          }
         }}
       >
         <div className="profile-side">
@@ -1197,25 +1291,24 @@ function Profile({
           <div className="standing">
             <span>Your standing</span>
             <div>
-              <Tag tone="green">Active</Tag>
+              <Tag tone={brother.active ? "green" : "gray"}>{brother.status || "Status unknown"}</Tag>
               <strong>{brother.points} points</strong>
             </div>
-            <small>Updated Oct 12</small>
           </div>
         </div>
         <div className="form-fields">
           <div className="field-grid">
             <Field
-              label="Full name"
-              scope="Public"
+              label="Preferred name"
+              scope="Private"
               name="full_name"
               defaultValue={brother.name}
             />
             <label className="field">
               <span>
-                Family <Tag>Public</Tag>
+                Family <Tag tone="gray">Roster</Tag>
               </span>
-              <select name="family" defaultValue={brother.family}>
+              <select name="family" defaultValue={brother.family} disabled>
                 {families.map((family) => (
                   <option key={family.name} value={family.name}>
                     {family.name}
@@ -1223,12 +1316,13 @@ function Profile({
                 ))}
               </select>
             </label>
-            <Field label="Major" name="major" defaultValue={brother.major} />
+            <Field label="Major" scope="Private" name="major" defaultValue={brother.major} disabled />
             <Field
               label="School email"
               name="school_email"
               defaultValue={brother.schoolEmail}
               type="email"
+              disabled
             />
             <Field
               label="Personal email"
@@ -1243,46 +1337,23 @@ function Profile({
               defaultValue={brother.phone}
               scope={contactScope}
             />
-            <Field label="Graduation date" name="grad_date" defaultValue={brother.year} />
-            <Field
-              label="School or program"
-              name="school_program"
-              defaultValue={brother.major}
-            />
+            <Field label="Graduation date" scope="Private" name="grad_date" defaultValue={brother.year} disabled />
           </div>
-          <label className="check-field">
-            <input type="checkbox" name="still_in_school" defaultChecked={brother.active} />
-            <span>
-              <strong>Still in school</strong>
-              <small>Your current enrollment status.</small>
-            </span>
-            <Tag tone="navy">Private</Tag>
-          </label>
           <label className="field">
             <span>
-              Law school plans <Tag tone="navy">Private</Tag>
+              Bio <Tag tone="navy">Private</Tag>
             </span>
-            <select name="law_school_plan" defaultValue="Considering">
-              <option>Not planning</option>
-              <option>Considering</option>
-              <option>Applying</option>
-              <option>Enrolled</option>
-            </select>
+            <textarea name="notes" defaultValue={brother.bio || ""} />
           </label>
-          <label className="field">
-            <span>
-              Notes <Tag tone="navy">Private</Tag>
-            </span>
-            <textarea name="notes" defaultValue="Interested in public interest law and summer opportunities in Indianapolis." />
-          </label>
+          {saveError && <p className="form-error" role="alert">{saveError}</p>}
           <div className="save-row">
-            <button className="button" type="submit">
+            <button className="button" type="submit" disabled={saving}>
               {saved ? (
                 <>
                   <Check size={16} /> Saved
                 </>
               ) : (
-                "Save profile"
+                saving ? "Saving…" : "Save profile"
               )}
             </button>
             <p>
@@ -1319,27 +1390,27 @@ function Field({
 function FamilyPage({
   brothers,
   families,
+  lineage,
 }: {
   brothers: Brother[]
   families: { name: string; symbol: string }[]
+  lineage: LineageEdge[]
 }) {
-  const trees = [
-    {
-      family: families[0],
-      big: brothers[0],
-      littles: [brothers[2], brothers[4]],
-    },
-    {
-      family: families[1],
-      big: brothers[1],
-      littles: [brothers[3], brothers[5]],
-    },
-    {
-      family: families[2],
-      big: brothers[2],
-      littles: [brothers[0], brothers[5], brothers[3]],
-    },
-  ]
+  const [selectedMember, setSelectedMember] = useState<Brother | null>(null)
+  const memberById = new Map(brothers.map((brother) => [brother.memberId, brother]))
+  const treeMap = new Map<string, { family: { name: string; symbol: string }; big: Brother; littles: Brother[] }>()
+  for (const edge of lineage) {
+    const big = memberById.get(edge.bigMemberId)
+    const little = memberById.get(edge.littleMemberId)
+    if (!big || !little) continue
+    const family = families.find((item) => item.name === big.family) || { name: big.family, symbol: big.symbol }
+    const key = `${family.name}:${big.memberId}`
+    const tree: { family: { name: string; symbol: string }; big: Brother; littles: Brother[] } =
+      treeMap.get(key) || { family, big, littles: [] }
+    tree.littles.push(little)
+    treeMap.set(key, tree)
+  }
+  const trees = [...treeMap.values()]
   return (
     <main className="member-main">
       <MemberHeading
@@ -1349,7 +1420,7 @@ function FamilyPage({
       />
       <div className="family-grid">
         {trees.map((tree) => (
-          <article className="member-card family-tree" key={tree.family.name}>
+          <article className="member-card family-tree" key={`${tree.family.name}:${tree.big.memberId}`}>
             <div className="family-title">
               <span>{tree.family.symbol}</span>
               <div>
@@ -1357,27 +1428,354 @@ function FamilyPage({
                 <p>{tree.littles.length + 1} family members</p>
               </div>
             </div>
-            <div className="big-node">
+            <button
+              className="member-tree-node big-node"
+              type="button"
+              onClick={() => setSelectedMember(tree.big)}
+              aria-label={`View ${tree.big.name}'s profile`}
+            >
               <Avatar name={tree.big.name} pos={tree.big.pos} imageUrl={tree.big.photoUrl} imageCrop={tree.big.photoCrop} />
               <h3>{tree.big.name}</h3>
-              <span>Big · Class of {tree.big.year}</span>
-            </div>
+              <span>Big{tree.big.year ? ` · ${tree.big.year}` : ""}</span>
+              <small>View profile</small>
+            </button>
             <div className="branch">
               <span />
             </div>
             <div className="little-row">
               {tree.littles.map((l) => (
-                <div className="little-node" key={l.name}>
+                <button
+                  className="member-tree-node little-node"
+                  type="button"
+                  key={l.memberId}
+                  onClick={() => setSelectedMember(l)}
+                  aria-label={`View ${l.name}'s profile`}
+                >
                   <Avatar name={l.name} pos={l.pos} imageUrl={l.photoUrl} imageCrop={l.photoCrop} />
                   <h3>{l.name}</h3>
-                  <span>Little · {l.year}</span>
-                </div>
+                  <span>Little{l.year ? ` · ${l.year}` : ""}</span>
+                  <small>View profile</small>
+                </button>
               ))}
             </div>
           </article>
         ))}
+        {trees.length === 0 && (
+          <section className="member-card empty-state-card">
+            <h2>No lineage relationships available</h2>
+            <p>Family connections will appear here when they are present in the chapter database.</p>
+          </section>
+        )}
       </div>
+      {selectedMember && (
+        <MemberDetailDialog member={selectedMember} onClose={() => setSelectedMember(null)} />
+      )}
     </main>
+  )
+}
+
+function MemberDetailDialog({ member, onClose }: { member: Brother; onClose: () => void }) {
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose()
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [onClose])
+
+  const details = [
+    ["Family", member.family],
+    ["Major", member.major],
+    ["Class year", member.year],
+    ["Standing", member.status],
+    ["Board position", member.boardPosition],
+    ["Team", member.committeeTeam],
+    ["Bio", member.bio],
+  ].filter((entry): entry is [string, string] => Boolean(entry[1]?.trim()))
+
+  return (
+    <div className="modal-backdrop" onMouseDown={onClose}>
+      <section
+        className="member-detail-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="member-detail-title"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <button className="modal-close" type="button" onClick={onClose} aria-label="Close profile details">
+          <X size={19} />
+        </button>
+        <div className="member-detail-heading">
+          <Avatar name={member.name} pos={member.pos} large imageUrl={member.photoUrl} imageCrop={member.photoCrop} />
+          <div>
+            <span className="eyebrow">Member profile</span>
+            <h2 id="member-detail-title">{member.name}</h2>
+          </div>
+        </div>
+        {details.length ? (
+          <dl className="member-detail-list">
+            {details.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <p className="empty-state">No additional profile details have been shared.</p>
+        )}
+      </section>
+    </div>
+  )
+}
+
+function PointsAdminRow({
+  brother,
+  onSave,
+}: {
+  brother: Brother
+  onSave: (memberId: string, points: number) => Promise<void>
+}) {
+  const [points, setPoints] = useState(String(brother.points))
+  const [saving, setSaving] = useState(false)
+  const [message, setMessage] = useState("")
+  useEffect(() => setPoints(String(brother.points)), [brother.points])
+
+  const save = async () => {
+    const parsed = Number(points)
+    if (!Number.isInteger(parsed) || parsed < 0) {
+      setMessage("Enter a whole number 0 or greater.")
+      return
+    }
+    setSaving(true)
+    setMessage("")
+    try {
+      await onSave(brother.memberId, parsed)
+      setMessage("Saved")
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not save points.")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <tr>
+      <td><Avatar name={brother.name} pos={brother.pos} imageUrl={brother.photoUrl} imageCrop={brother.photoCrop} /><strong>{brother.name}</strong></td>
+      <td>{brother.status || "Unknown"}</td>
+      <td><input aria-label={`${brother.name} points`} min="0" step="1" type="number" value={points} onChange={(event) => setPoints(event.target.value)} /></td>
+      <td><button className="text-button" type="button" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : "Save points"}</button>{message && <small className="row-message" role="status">{message}</small>}</td>
+    </tr>
+  )
+}
+
+function MemberAdminRow({
+  brother,
+  families,
+  onSave,
+  onArchive,
+}: {
+  brother: Brother
+  families: { name: string; symbol: string }[]
+  onSave: (memberId: string, draft: MemberAdminDraft) => Promise<void>
+  onArchive: (memberId: string) => Promise<void>
+}) {
+  const initialDraft: MemberAdminDraft = {
+    name: brother.name,
+    family: brother.family,
+    major: brother.major,
+    year: brother.year,
+    schoolEmail: brother.schoolEmail,
+    status: brother.status || "",
+    points: brother.points,
+    boardPosition: brother.boardPosition || "",
+    committeeTeam: brother.committeeTeam || "",
+  }
+  const [draft, setDraft] = useState(initialDraft)
+  const [editing, setEditing] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState("")
+  useEffect(() => setDraft({
+    name: brother.name,
+    family: brother.family,
+    major: brother.major,
+    year: brother.year,
+    schoolEmail: brother.schoolEmail,
+    status: brother.status || "",
+    points: brother.points,
+    boardPosition: brother.boardPosition || "",
+    committeeTeam: brother.committeeTeam || "",
+  }), [brother])
+
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!draft.name.trim() || !draft.family.trim()) {
+      setError("Name and family are required.")
+      return
+    }
+    if (!Number.isInteger(draft.points) || draft.points < 0) {
+      setError("Points must be a whole number 0 or greater.")
+      return
+    }
+    setSaving(true)
+    setError("")
+    try {
+      await onSave(brother.memberId, { ...draft, name: draft.name.trim(), family: draft.family.trim() })
+      setEditing(false)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Member changes could not be saved.")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const archive = async () => {
+    if (!window.confirm(`Archive ${brother.name}? This keeps the roster record and can be reversed by changing its status.`)) return
+    setSaving(true)
+    setError("")
+    try {
+      await onArchive(brother.memberId)
+      setEditing(false)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Member could not be archived.")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <>
+      <tr>
+        <td><Avatar name={brother.name} pos={brother.pos} imageUrl={brother.photoUrl} imageCrop={brother.photoCrop} /><strong>{brother.name}</strong></td>
+        <td>{brother.status || "Status unknown"}</td>
+        <td>{brother.boardPosition || "—"}</td>
+        <td>{brother.committeeTeam || "—"}</td>
+        <td>{brother.publicProfileConsent ? <Tag tone="green">Opted in</Tag> : <Tag tone="gray">Private</Tag>}</td>
+        <td><button className="text-button" type="button" onClick={() => setEditing((current) => !current)}>{editing ? "Close" : "Edit"}</button></td>
+      </tr>
+      {editing && (
+        <tr className="member-edit-row">
+          <td colSpan={6}>
+            <form onSubmit={save}>
+              <div className="member-admin-fields">
+                <label>Name<input value={draft.name} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} /></label>
+                <label>Family<select value={draft.family} onChange={(event) => setDraft((current) => ({ ...current, family: event.target.value }))}>
+                  {!families.some((family) => family.name === draft.family) && <option value={draft.family}>{draft.family || "Choose family"}</option>}
+                  {families.map((family) => <option key={family.name} value={family.name}>{family.name}</option>)}
+                </select></label>
+                <label>Major<input value={draft.major} onChange={(event) => setDraft((current) => ({ ...current, major: event.target.value }))} /></label>
+                <label>Graduation / class year<input value={draft.year} onChange={(event) => setDraft((current) => ({ ...current, year: event.target.value }))} /></label>
+                <label>School email<input type="email" value={draft.schoolEmail} onChange={(event) => setDraft((current) => ({ ...current, schoolEmail: event.target.value }))} /></label>
+                <label>Status<input value={draft.status} onChange={(event) => setDraft((current) => ({ ...current, status: event.target.value }))} /></label>
+                <label>Points<input type="number" min="0" step="1" value={draft.points} onChange={(event) => setDraft((current) => ({ ...current, points: Number(event.target.value) }))} /></label>
+                <label>Board position<input value={draft.boardPosition} onChange={(event) => setDraft((current) => ({ ...current, boardPosition: event.target.value }))} /></label>
+                <label>Committee / team<input value={draft.committeeTeam} onChange={(event) => setDraft((current) => ({ ...current, committeeTeam: event.target.value }))} /></label>
+              </div>
+              {error && <p className="form-error" role="alert">{error}</p>}
+              <div className="member-edit-actions">
+                <button className="button" type="submit" disabled={saving}>{saving ? "Saving…" : "Save member"}</button>
+                <button className="outline-button" type="button" disabled={saving} onClick={() => void archive()}>Archive member</button>
+                <p>Public consent is shown here but must not be changed by board members.</p>
+              </div>
+            </form>
+          </td>
+        </tr>
+      )}
+    </>
+  )
+}
+
+function EventAdminRow({
+  event,
+  onSave,
+  onCancel,
+}: {
+  event: EventItem
+  onSave: (event: EventItem) => Promise<void>
+  onCancel: (eventId: string) => Promise<void>
+}) {
+  const [editing, setEditing] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState("")
+  const [name, setName] = useState(event.name)
+  const [date, setDate] = useState(event.startsAt?.slice(0, 10) || "")
+  const [time, setTime] = useState(event.time)
+  const [place, setPlace] = useState(event.place)
+  const [type, setType] = useState<EventItem["type"]>(event.type)
+  const [detail, setDetail] = useState(event.detail)
+
+  useEffect(() => {
+    setName(event.name)
+    setDate(event.startsAt?.slice(0, 10) || "")
+    setTime(event.time)
+    setPlace(event.place)
+    setType(event.type)
+    setDetail(event.detail)
+  }, [event])
+
+  const save = async (formEvent: React.FormEvent) => {
+    formEvent.preventDefault()
+    if (!event.id) return setError("This event has no database ID and cannot be edited safely.")
+    if (!name.trim() || !date || !time.trim() || !place.trim()) return setError("Name, date, time, and location are required.")
+    const dateValue = new Date(`${date}T12:00:00`)
+    setSaving(true)
+    setError("")
+    try {
+      await onSave({
+        ...event,
+        name: name.trim(),
+        startsAt: dateValue.toISOString(),
+        month: dateValue.toLocaleString("en-US", { month: "short" }).toUpperCase(),
+        day: String(dateValue.getDate()).padStart(2, "0"),
+        time: time.trim(),
+        place: place.trim(),
+        type,
+        detail: detail.trim(),
+      })
+      setEditing(false)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Event could not be saved.")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const cancel = async () => {
+    if (!event.id || !window.confirm(`Cancel “${event.name}”? This removes the event from the website database.`)) return
+    setSaving(true)
+    setError("")
+    try {
+      await onCancel(event.id)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Event could not be cancelled.")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <article className="event-admin-row">
+      <div className="event-admin-summary">
+        <div><Tag tone={event.type === "Public" ? "blue" : "gray"}>{event.type}</Tag><h3>{event.name}</h3><p>{event.month} {event.day} · {event.time} · {event.place}</p></div>
+        <div className="event-admin-actions">
+          <button type="button" className="text-button" onClick={() => setEditing((current) => !current)}>{editing ? "Close" : "Edit"}</button>
+          <button type="button" className="text-button danger-link" disabled={saving || !event.id} onClick={() => void cancel()}>Cancel event</button>
+        </div>
+      </div>
+      {editing && (
+        <form className="event-admin-form" onSubmit={save}>
+          <label>Event name<input value={name} onChange={(e) => setName(e.target.value)} /></label>
+          <label>Date<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
+          <label>Time<input value={time} onChange={(e) => setTime(e.target.value)} /></label>
+          <label>Location<input value={place} onChange={(e) => setPlace(e.target.value)} /></label>
+          <label>Visibility<select value={type} onChange={(e) => setType(e.target.value as EventItem["type"])}><option value="Internal">Internal</option><option value="Public">Public</option></select></label>
+          <label className="event-detail-field">Details<textarea value={detail} onChange={(e) => setDetail(e.target.value)} /></label>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <button className="button" type="submit" disabled={saving}>{saving ? "Saving…" : "Save event"}</button>
+        </form>
+      )}
+      {!editing && error && <p className="form-error" role="alert">{error}</p>}
+    </article>
   )
 }
 
@@ -1385,48 +1783,168 @@ function BoardAdmin({
   role,
   brothers,
   families,
+  lineage,
   events,
   onAddBrother,
+  onUpdateBrother,
+  onArchiveBrother,
   onAddFamily,
   onAddEvent,
+  onUpdateEvent,
+  onDeleteEvent,
+  onSetLineage,
 }: {
   role: Exclude<Role, "public">
   brothers: Brother[]
   families: { name: string; symbol: string }[]
+  lineage: LineageEdge[]
   events: EventItem[]
-  onAddBrother: (brother: Brother) => void
-  onAddFamily: (family: { name: string; symbol: string }) => void
-  onAddEvent: (event: EventItem) => void
+  onAddBrother: (brother: Brother) => Promise<void>
+  onUpdateBrother: (memberId: string, draft: MemberAdminDraft) => Promise<void>
+  onArchiveBrother: (memberId: string) => Promise<void>
+  onAddFamily: (family: { name: string; symbol: string }) => Promise<void>
+  onAddEvent: (event: EventItem) => Promise<void>
+  onUpdateEvent: (event: EventItem) => Promise<void>
+  onDeleteEvent: (eventId: string) => Promise<void>
+  onSetLineage: (bigMemberId: string, littleMemberId: string, action: LineageAction) => Promise<void>
 }) {
   const [tab, setTab] = useState("Points")
-  const [syncing, setSyncing] = useState(false)
-  const [lastSynced, setLastSynced] = useState("Today at 9:42 AM")
+  const [savingAction, setSavingAction] = useState<"family" | "brother" | "event" | "lineage" | null>(null)
+  const [actionError, setActionError] = useState("")
+  const [actionSuccess, setActionSuccess] = useState("")
   const [familyName, setFamilyName] = useState("")
   const [familySymbol, setFamilySymbol] = useState("✦")
+  const [newBrotherId, setNewBrotherId] = useState("")
   const [newBrotherName, setNewBrotherName] = useState("")
   const [newBrotherMajor, setNewBrotherMajor] = useState("")
   const [newBrotherYear, setNewBrotherYear] = useState("")
   const [newBrotherEmail, setNewBrotherEmail] = useState("")
-  const [newBrotherFamily, setNewBrotherFamily] = useState(families[0]?.name ?? "North Star")
+  const [newBrotherFamily, setNewBrotherFamily] = useState(families[0]?.name ?? "")
   const [newEventName, setNewEventName] = useState("")
-  const [newEventDate, setNewEventDate] = useState("2026-11-12")
-  const [newEventTime, setNewEventTime] = useState("6:00 PM")
+  const [newEventDate, setNewEventDate] = useState(new Date().toISOString().slice(0, 10))
+  const [newEventTime, setNewEventTime] = useState("")
   const [newEventLocation, setNewEventLocation] = useState("")
-  const [newEventType, setNewEventType] = useState<"Public" | "Internal">("Public")
+  const [newEventType, setNewEventType] = useState<"Public" | "Internal">("Internal")
+  const [bigMemberId, setBigMemberId] = useState("")
+  const [littleMemberId, setLittleMemberId] = useState("")
   const spreadsheetUrl = "https://docs.google.com/spreadsheets/d/12KhdXXJl9qeehfWQKq2DyujEFx-LGOv1tsQU7nJX6xw/edit?usp=sharing"
   const internalCalendarUrl =
     "https://calendar.google.com/calendar/u/3?cid=a2FwaXB1cmR1ZUBnbWFpbC5jb20"
 
-  const sync = () => {
-    setSyncing(true)
-    const nowText = new Date().toLocaleTimeString([], {
-      hour: "numeric",
-      minute: "2-digit",
-    })
-    setTimeout(() => {
-      setLastSynced(`Today at ${nowText}`)
-      setSyncing(false)
-    }, 1200)
+  const submitFamily = async () => {
+    if (!familyName.trim()) return setActionError("Enter a family name.")
+    setSavingAction("family")
+    setActionError("")
+    setActionSuccess("")
+    try {
+      await onAddFamily({ name: familyName.trim(), symbol: familySymbol.trim() || "✦" })
+      setFamilyName("")
+      setFamilySymbol("✦")
+      setActionSuccess("Family added to the chapter database.")
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Family could not be saved.")
+    } finally {
+      setSavingAction(null)
+    }
+  }
+
+  const submitBrother = async () => {
+    const memberId = newBrotherId.trim().toUpperCase()
+    if (!/^KAPI-\d{3}$/.test(memberId)) return setActionError("Use the existing roster ID format, such as KAPI-015.")
+    if (!newBrotherName.trim() || !newBrotherEmail.trim() || !newBrotherFamily) {
+      return setActionError("Name, school email, and family are required. Use the actual roster email; no placeholder values are generated.")
+    }
+    setSavingAction("brother")
+    setActionError("")
+    setActionSuccess("")
+    try {
+      await onAddBrother({
+        memberId,
+        name: newBrotherName.trim(),
+        family: newBrotherFamily,
+        symbol: families.find((family) => family.name === newBrotherFamily)?.symbol ?? "•",
+        major: newBrotherMajor.trim(),
+        year: newBrotherYear.trim(),
+        active: true,
+        points: 0,
+        pos: "50%",
+        schoolEmail: newBrotherEmail.trim(),
+        personalEmail: "",
+        phone: "",
+      })
+      setNewBrotherId("")
+      setNewBrotherName("")
+      setNewBrotherMajor("")
+      setNewBrotherYear("")
+      setNewBrotherEmail("")
+      setActionSuccess("Member record added to Supabase.")
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Member could not be saved.")
+    } finally {
+      setSavingAction(null)
+    }
+  }
+
+  const submitEvent = async () => {
+    if (!newEventName.trim() || !newEventDate || !newEventTime.trim() || !newEventLocation.trim()) {
+      return setActionError("Enter the event name, date, time, and location.")
+    }
+    const date = new Date(`${newEventDate}T12:00:00`)
+    const event: EventItem = {
+      month: date.toLocaleString("en-US", { month: "short" }).toUpperCase(),
+      day: String(date.getDate()).padStart(2, "0"),
+      startsAt: date.toISOString(),
+      name: newEventName.trim(),
+      time: newEventTime.trim(),
+      place: newEventLocation.trim(),
+      type: newEventType,
+      detail: "",
+    }
+    setSavingAction("event")
+    setActionError("")
+    setActionSuccess("")
+    try {
+      await onAddEvent(event)
+      setNewEventName("")
+      setNewEventTime("")
+      setNewEventLocation("")
+      setActionSuccess("Event added to the chapter database. Google Calendar is not automatically updated.")
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Event could not be saved.")
+    } finally {
+      setSavingAction(null)
+    }
+  }
+
+  const submitLineage = async () => {
+    const big = bigMemberId || brothers[0]?.memberId || ""
+    const little = littleMemberId || brothers.find((member) => member.memberId !== big)?.memberId || ""
+    if (!big || !little) return setActionError("Select both members for this relationship.")
+    setSavingAction("lineage")
+    setActionError("")
+    setActionSuccess("")
+    try {
+      await onSetLineage(big, little, "add")
+      setActionSuccess("Big/Little relationship saved.")
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Relationship could not be saved.")
+    } finally {
+      setSavingAction(null)
+    }
+  }
+
+  const removeLineage = async (edge: LineageEdge) => {
+    setSavingAction("lineage")
+    setActionError("")
+    setActionSuccess("")
+    try {
+      await onSetLineage(edge.bigMemberId, edge.littleMemberId, "remove")
+      setActionSuccess("Big/Little relationship removed.")
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Relationship could not be removed.")
+    } finally {
+      setSavingAction(null)
+    }
   }
 
   if (!hasRequiredRole(role, "board")) {
@@ -1438,17 +1956,15 @@ function BoardAdmin({
       <MemberHeading
         eyebrow="Board access"
         title="Chapter administration"
-        description="Manage chapter records and keep the website in sync."
+        description="Manage records stored in Supabase. External spreadsheet and calendar integrations are not enabled."
       />
       <section className="sync-bar">
         <div className="sync-icon">
           <RefreshCw size={20} />
         </div>
         <div>
-          <strong>Chapter spreadsheet</strong>
-          <span>
-            {syncing ? "Syncing latest changes…" : `Last synced ${lastSynced}`}
-          </span>
+          <strong>Chapter data source</strong>
+          <span>Website records load from Supabase; spreadsheet changes do not sync automatically.</span>
         </div>
         <button
           className="outline-button"
@@ -1464,14 +1980,10 @@ function BoardAdmin({
         >
           <ExternalLink size={15} /> Open chapter calendar
         </button>
-        <button className="button" onClick={sync} disabled={syncing} type="button">
-          <RefreshCw size={15} className={syncing ? "spin" : ""} />{" "}
-          {syncing ? "Syncing" : "Sync now"}
-        </button>
       </section>
       <section className="member-card admin-card">
         <div className="admin-tabs">
-          {["Points", "Member info responses", "Events"].map((t) => (
+          {["Points", "Members", "Events", "Member info responses"].map((t) => (
             <button
               className={tab === t ? "active" : ""}
               onClick={() => setTab(t)}
@@ -1489,47 +2001,54 @@ function BoardAdmin({
                   <th>Brother</th>
                   <th>Status</th>
                   <th>Points</th>
-                  <th>Last updated</th>
-                  <th></th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {brothers.map((b, i) => (
-                  <tr key={b.name}>
-                    <td>
-                      <Avatar name={b.name} pos={b.pos} imageUrl={b.photoUrl} imageCrop={b.photoCrop} />
-                      <strong>{b.name}</strong>
-                    </td>
-                    <td>
-                      {b.active ? (
-                        <Tag tone="green">Active</Tag>
-                      ) : (
-                        <Tag tone="gray">Inactive</Tag>
-                      )}
-                    </td>
-                    <td>
-                      <input
-                        aria-label={`${b.name} points`}
-                        defaultValue={b.points}
-                        type="number"
-                      />
-                    </td>
-                    <td>{i < 2 ? "Today" : `${i + 1} days ago`}</td>
-                    <td>
-                      <button className="text-button">Edit</button>
-                    </td>
-                  </tr>
+                {brothers.map((brother) => (
+                  <PointsAdminRow
+                    key={brother.memberId}
+                    brother={brother}
+                    onSave={(memberId, points) => {
+                      const member = brothers.find((item) => item.memberId === memberId)
+                      if (!member) return Promise.reject(new Error("Member not found."))
+                      return onUpdateBrother(memberId, {
+                        name: member.name,
+                        family: member.family,
+                        major: member.major,
+                        year: member.year,
+                        schoolEmail: member.schoolEmail,
+                        status: member.status || "",
+                        points,
+                        boardPosition: member.boardPosition || "",
+                        committeeTeam: member.committeeTeam || "",
+                      })
+                    }}
+                  />
                 ))}
               </tbody>
             </table>
           </div>
+        ) : tab === "Members" ? (
+          <div className="table-wrap">
+            <table className="member-admin-table">
+              <thead><tr><th>Member</th><th>Status</th><th>Board position</th><th>Committee</th><th>Public consent</th><th>Actions</th></tr></thead>
+              <tbody>{brothers.map((brother) => <MemberAdminRow key={brother.memberId} brother={brother} families={families} onSave={onUpdateBrother} onArchive={onArchiveBrother} />)}</tbody>
+            </table>
+          </div>
+        ) : tab === "Events" ? (
+          <div className="event-admin-list">
+            <div className="integration-note">Website events are stored in Supabase. Google Calendar synchronization is not configured.</div>
+            {events.length ? events.map((event) => (
+              <EventAdminRow key={event.id || `${event.name}-${event.day}`} event={event} onSave={onUpdateEvent} onCancel={onDeleteEvent} />
+            )) : <p className="empty-state">No events are stored yet. Add one with the form below.</p>}
+          </div>
         ) : (
           <div className="empty-tab">
             <RefreshCw />
-            <h3>{tab} syncs from the chapter spreadsheet</h3>
+            <h3>{tab} integration is not configured</h3>
             <p>
-              Use “Open spreadsheet” to review and edit this data, then sync
-              your changes.
+              This view is not connected to the spreadsheet API. The link above opens the external file only.
             </p>
           </div>
         )}
@@ -1542,6 +2061,8 @@ function BoardAdmin({
             <p>Quickly add real brothers, families, and events from this screen.</p>
           </div>
         </div>
+        {actionError && <p className="form-error" role="alert">{actionError}</p>}
+        {actionSuccess && <p className="form-success" role="status">{actionSuccess}</p>}
 
         <div className="data-editor-grid">
           <div className="data-editor-panel">
@@ -1560,17 +2081,10 @@ function BoardAdmin({
               <button
                 className="button"
                 type="button"
-                onClick={() => {
-                  if (!familyName.trim()) return
-                  onAddFamily({
-                    name: familyName.trim(),
-                    symbol: familySymbol.trim() || "✦",
-                  })
-                  setFamilyName("")
-                  setFamilySymbol("✦")
-                }}
+                disabled={savingAction !== null}
+                onClick={() => void submitFamily()}
               >
-                Add family
+                {savingAction === "family" ? "Saving…" : "Add family"}
               </button>
             </div>
           </div>
@@ -1578,6 +2092,12 @@ function BoardAdmin({
           <div className="data-editor-panel">
             <h3>Add brother</h3>
             <div className="form-stack">
+              <input
+                placeholder="Roster ID (e.g. KAPI-015)"
+                value={newBrotherId}
+                onChange={(e) => setNewBrotherId(e.target.value)}
+                aria-label="Roster member ID"
+              />
               <input
                 placeholder="Brother name"
                 value={newBrotherName}
@@ -1611,29 +2131,10 @@ function BoardAdmin({
               <button
                 className="button"
                 type="button"
-                onClick={() => {
-                  if (!newBrotherName.trim()) return
-                  onAddBrother({
-                    memberId: `M${String(brothers.length + 1).padStart(3, "0")}`,
-                    name: newBrotherName.trim(),
-                    family: newBrotherFamily,
-                    symbol: families.find((family) => family.name === newBrotherFamily)?.symbol ?? "✦",
-                    major: newBrotherMajor.trim() || "TBD",
-                    year: newBrotherYear.trim() || "TBD",
-                    active: true,
-                    points: 0,
-                    pos: "50%",
-                    schoolEmail: newBrotherEmail.trim() || `${newBrotherName.trim().toLowerCase().replace(/\s+/g, "")}@purdue.edu`,
-                    personalEmail: "",
-                    phone: "",
-                  })
-                  setNewBrotherName("")
-                  setNewBrotherMajor("")
-                  setNewBrotherYear("")
-                  setNewBrotherEmail("")
-                }}
+                disabled={savingAction !== null}
+                onClick={() => void submitBrother()}
               >
-                Add brother
+                {savingAction === "brother" ? "Saving…" : "Add member"}
               </button>
             </div>
           </div>
@@ -1647,17 +2148,20 @@ function BoardAdmin({
                 onChange={(e) => setNewEventName(e.target.value)}
               />
               <input
-                placeholder="Date"
+                aria-label="Event date"
+                type="date"
                 value={newEventDate}
                 onChange={(e) => setNewEventDate(e.target.value)}
               />
               <input
                 placeholder="Time"
+                aria-label="Event time"
                 value={newEventTime}
                 onChange={(e) => setNewEventTime(e.target.value)}
               />
               <input
                 placeholder="Location"
+                aria-label="Event location"
                 value={newEventLocation}
                 onChange={(e) => setNewEventLocation(e.target.value)}
               />
@@ -1671,25 +2175,49 @@ function BoardAdmin({
               <button
                 className="button"
                 type="button"
-                onClick={() => {
-                  if (!newEventName.trim()) return
-                  onAddEvent({
-                    month: new Date(newEventDate).toLocaleString("en-US", { month: "short" }).toUpperCase(),
-                    day: new Date(newEventDate).getDate().toString().padStart(2, "0"),
-                    name: newEventName.trim(),
-                    time: newEventTime.trim(),
-                    place: newEventLocation.trim() || "Purdue University",
-                    type: newEventType,
-                    detail: "Added from the chapter data editor.",
-                  })
-                  setNewEventName("")
-                  setNewEventLocation("")
-                }}
+                disabled={savingAction !== null}
+                onClick={() => void submitEvent()}
               >
-                Add event
+                {savingAction === "event" ? "Saving…" : "Add event"}
               </button>
             </div>
           </div>
+        </div>
+      </section>
+      <section className="member-card lineage-admin-card">
+        <div className="card-heading">
+          <div>
+            <h2>Manage Big/Little relationships</h2>
+            <p>Changes write to Supabase lineage. Self-links, duplicates, and cycles are rejected.</p>
+          </div>
+        </div>
+        <div className="lineage-admin-form">
+          <label>Big
+            <select value={bigMemberId || brothers[0]?.memberId || ""} onChange={(event) => setBigMemberId(event.target.value)}>
+              {brothers.map((member) => <option key={member.memberId} value={member.memberId}>{member.name}</option>)}
+            </select>
+          </label>
+          <label>Little
+            <select value={littleMemberId || brothers.find((member) => member.memberId !== (bigMemberId || brothers[0]?.memberId))?.memberId || ""} onChange={(event) => setLittleMemberId(event.target.value)}>
+              {brothers.map((member) => <option key={member.memberId} value={member.memberId}>{member.name}</option>)}
+            </select>
+          </label>
+          <button className="button" type="button" disabled={savingAction !== null || brothers.length < 2} onClick={() => void submitLineage()}>
+            {savingAction === "lineage" ? "Saving…" : "Add relationship"}
+          </button>
+        </div>
+        <div className="lineage-admin-list">
+          {lineage.map((edge) => {
+            const big = brothers.find((member) => member.memberId === edge.bigMemberId)
+            const little = brothers.find((member) => member.memberId === edge.littleMemberId)
+            return (
+              <div className="lineage-admin-item" key={`${edge.bigMemberId}:${edge.littleMemberId}`}>
+                <span>{big?.name || edge.bigMemberId} <ArrowRight size={14} /> {little?.name || edge.littleMemberId}</span>
+                <button className="text-button danger-link" type="button" disabled={savingAction !== null} onClick={() => void removeLineage(edge)}>Remove</button>
+              </div>
+            )
+          })}
+          {lineage.length === 0 && <p className="empty-state">No Big/Little relationships are loaded.</p>}
         </div>
       </section>
     </main>
@@ -1712,15 +2240,15 @@ function AdminSettings({ role }: { role: Exclude<Role, "public"> }) {
         <div className="card-heading">
           <div>
             <h2>Access policy</h2>
-            <p>Roles are sourced from the Roles tab and sync every 5 minutes.</p>
+            <p>Role assignments are read from Supabase. Row-level security remains the authorization boundary.</p>
           </div>
           <Tag tone="navy">Admin only</Tag>
         </div>
         <ul className="admin-list">
-          <li>Public: public pages and APIs only.</li>
-          <li>Brother: internal pages plus own profile editing.</li>
-          <li>Board: chapter operations and board tooling.</li>
-          <li>Admin: board access plus roles, settings, and sync controls.</li>
+          <li>Public: consented public pages and data only.</li>
+          <li>Brother: member pages and self-service profile updates, subject to database policy.</li>
+          <li>Board: chapter administration where the database grants write access.</li>
+          <li>Admin: board access and role settings. Google integrations are not enabled here.</li>
         </ul>
       </section>
     </main>
@@ -1752,36 +2280,61 @@ export default function App() {
   const [brothers, setBrothers] = useState<Brother[]>([])
   const [families, setFamilies] = useState<{ name: string; symbol: string }[]>([])
   const [events, setEvents] = useState<EventItem[]>([])
+  const [lineage, setLineage] = useState<LineageEdge[]>([])
+  const [dataError, setDataError] = useState("")
+  const [accessNotice, setAccessNotice] = useState("")
+  const [dataLoading, setDataLoading] = useState(true)
 
   useEffect(() => {
     let isMounted = true
 
     const loadPublicData = async () => {
-      const [{ data: publicRows }, { data: publicEvents }] = await Promise.all([
-        supabase.from("public_members").select("*"),
-        supabase.from("events").select("*").eq("type", "Public"),
+      setDataLoading(true)
+      const [membersResult, eventsResult] = await Promise.all([
+        supabase.from("public_members").select("public_id,full_name,family,symbol,majors,class_year,status,board_position,committee_team,is_founder"),
+        supabase.from("events").select("id,name,month,day,time,place,type,detail,starts_at").eq("type", "Public"),
       ])
+
+      if (membersResult.error || eventsResult.error) {
+        setDataError(membersResult.error?.message || eventsResult.error?.message || "Could not load public chapter data.")
+        setDataLoading(false)
+        return
+      }
+      setDataError("")
+      const publicRows = membersResult.data
+      const publicEvents = eventsResult.data
 
       if (!isMounted) return
 
-      setBrothers((publicRows || []).map((row: any) => ({
-        memberId: row.public_id,
-        name: row.full_name,
-        family: row.family || "Unassigned",
-        symbol: row.symbol || "•",
-        major: row.majors || "TBD",
-        year: row.class_year || "TBD",
-        active: String(row.status || "").toLowerCase() !== "alumni",
-        points: 0,
-        pos: "50%",
-        schoolEmail: "",
-        personalEmail: "",
-        phone: "",
-        photoUrl: "",
-        bio: "",
-      })))
+      setBrothers(
+        (publicRows || []).map((row: any) => {
+          return {
+            memberId: row.public_id,
+            name: row.full_name,
+            family: row.family || "Unassigned",
+            symbol: row.symbol || "•",
+            major: row.majors || "",
+            year: row.class_year || "",
+            active: isActiveStatus(row.status),
+            status: String(row.status || ""),
+            points: 0,
+            pos: "50%",
+            schoolEmail: "",
+            personalEmail: "",
+            phone: "",
+            photoUrl: "",
+            bio: "",
+            boardPosition: row.board_position || "",
+            committeeTeam: row.committee_team || "",
+            isFounder: Boolean(row.is_founder),
+            publicProfileConsent: true,
+          }
+        }),
+      )
 
       setEvents((publicEvents || []).map((row: any) => ({
+        id: row.id,
+        startsAt: row.starts_at || undefined,
         month: row.month || "",
         day: row.day || "",
         name: row.name,
@@ -1790,9 +2343,11 @@ export default function App() {
         type: row.type,
         detail: row.detail || "",
       })))
+      setDataLoading(false)
     }
 
     const loadAuthenticatedData = async (session: any) => {
+      setDataLoading(true)
       if (!session) {
         setRole("public")
         setCurrentMemberId(null)
@@ -1801,26 +2356,73 @@ export default function App() {
         return
       }
 
-      const [{ data: roleRow }, { data: accountRow }, { data: directoryRows }, { data: familyRows }, { data: internalEvents }] = await Promise.all([
+      const [roleResult, accountResult] = await Promise.all([
         supabase.from("roles").select("role,approved").eq("user_id", session.user.id).maybeSingle(),
         supabase.from("member_accounts").select("member_id").eq("user_id", session.user.id).maybeSingle(),
-        supabase.from("member_directory").select("*"),
-        supabase.from("families").select("name,symbol"),
-        supabase.from("events").select("*"),
       ])
+
+      const failedQuery = [roleResult, accountResult].find((result) => result.error)
+      if (failedQuery?.error) {
+        setDataError(failedQuery.error.message)
+        setDataLoading(false)
+        return
+      }
+
+      const roleRow = roleResult.data
+      const accountRow = accountResult.data
+      if (
+        roleRow?.approved !== true ||
+        !accountRow?.member_id ||
+        !["member", "board", "admin"].includes(String(roleRow.role))
+      ) {
+        setRole("public")
+        setCurrentMemberId(null)
+        setCurrentMemberName("Brother")
+        setDataLoading(false)
+        await loadPublicData()
+        setAccessNotice("This account is not approved or linked to an active chapter role. Contact an administrator if this is unexpected.")
+        return
+      }
+
+      const [directoryResult, familyResult, eventsResult, lineageResult] = await Promise.all([
+        supabase.from("member_directory").select("member_id,display_name,full_name,family,symbol,majors,class_year,graduation_date,status,points,board_position,committee_team,is_founder,bio"),
+        supabase.from("families").select("name,symbol"),
+        supabase.from("events").select("id,name,month,day,time,place,type,detail,starts_at"),
+        supabase.from("lineage").select("big_member_id,little_member_id"),
+      ])
+      const privateReadError = [directoryResult, familyResult, eventsResult, lineageResult].find((result) => result.error)
+      if (privateReadError?.error) {
+        setDataError(privateReadError.error.message)
+        setDataLoading(false)
+        return
+      }
+
+      const directoryRows = directoryResult.data
+      const familyRows = familyResult.data
+      const internalEvents = eventsResult.data
+      const lineageRows = lineageResult.data
+
+      const profileResult = accountRow?.member_id
+        ? await supabase.from("profiles").select("preferred_name,bio,personal_email,phone,photo_crop,photo_path").eq("member_id", accountRow.member_id).maybeSingle()
+        : { data: null, error: null }
+      if (profileResult.error) {
+        setDataError(profileResult.error.message)
+        setDataLoading(false)
+        return
+      }
 
       if (!isMounted) return
 
-      setBrothers(
-        (directoryRows || []).map((row: any) => {
+      let nextBrothers = (directoryRows || []).map((row: any) => {
           return {
             memberId: row.member_id,
             name: row.display_name || row.full_name,
             family: row.family || "Unassigned",
             symbol: row.symbol || "•",
-            major: row.majors || "TBD",
-            year: row.class_year || row.graduation_date || "TBD",
-            active: String(row.status || "").toLowerCase() !== "alumni",
+            major: row.majors || "",
+            year: row.class_year || row.graduation_date || "",
+            active: isActiveStatus(row.status),
+            status: String(row.status || ""),
             points: Number(row.points) || 0,
             pos: "50%",
             schoolEmail: row.school_email || "",
@@ -1828,9 +2430,34 @@ export default function App() {
             phone: "",
             photoUrl: "",
             bio: row.bio || "",
+            boardPosition: row.board_position || "",
+            committeeTeam: row.committee_team || "",
+            isFounder: Boolean(row.is_founder),
+            publicProfileConsent: Boolean(row.public_profile_consent),
           }
-        }),
-      )
+        })
+
+      const ownRow = nextBrothers.find((row) => row.memberId === accountRow?.member_id)
+      const profile = profileResult.data as any
+      if (ownRow && profile) {
+        let photoUrl = ""
+        if (profile.photo_path) {
+          const { data: signedPhoto } = await supabase.storage
+            .from("profile-pictures")
+            .createSignedUrl(profile.photo_path, 3600)
+          photoUrl = signedPhoto?.signedUrl || ""
+        }
+        Object.assign(ownRow, {
+          name: profile.preferred_name || ownRow.name,
+          personalEmail: profile.personal_email || "",
+          phone: profile.phone || "",
+          bio: profile.bio || "",
+          photoCrop: profile.photo_crop || undefined,
+          photoPath: profile.photo_path || "",
+          photoUrl,
+        })
+      }
+      setBrothers(nextBrothers)
 
       setFamilies((familyRows || []).map((row: any) => ({
         name: row.name,
@@ -1838,6 +2465,8 @@ export default function App() {
       })))
 
       setEvents((internalEvents || []).map((row: any) => ({
+        id: row.id,
+        startsAt: row.starts_at || undefined,
         month: row.month || "",
         day: row.day || "",
         name: row.name,
@@ -1846,6 +2475,11 @@ export default function App() {
         type: row.type,
         detail: row.detail || "",
       })))
+      setLineage((lineageRows || []).map((row: any) => ({
+        bigMemberId: String(row.big_member_id ?? row.big_id ?? ""),
+        littleMemberId: String(row.little_member_id ?? row.little_id ?? ""),
+      })).filter((edge) => edge.bigMemberId && edge.littleMemberId))
+      setDataError("")
 
       const nextRole: Exclude<Role, "public"> = roleRow?.approved
         ? roleRow.role === "admin"
@@ -1857,14 +2491,18 @@ export default function App() {
 
       setRole(nextRole)
       setCurrentMemberId(accountRow?.member_id || null)
+      setAccessNotice("")
 
-      const ownRow = (directoryRows || []).find((row: any) => row.member_id === accountRow?.member_id)
-      if (ownRow) setCurrentMemberName(ownRow.display_name || ownRow.full_name || "Brother")
+      if (ownRow) setCurrentMemberName(ownRow.name || "Brother")
+      setDataLoading(false)
     }
 
-    void loadPublicData()
-
-    supabase.auth.getSession().then(({ data }) => {
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (error) {
+        setDataError(error.message)
+        setDataLoading(false)
+        return
+      }
       void loadAuthenticatedData(data.session)
     })
 
@@ -1878,38 +2516,60 @@ export default function App() {
     }
   }, [])
 
-  const handleSaveBrother = (
+  const handleSaveBrother = async (
     updates: Partial<Brother>,
     memberIdToUpdate: string | null = null,
+    _memberName?: string,
+    photoFile?: File | null,
   ) => {
-    setBrothers((current) =>
-      current.map((member) =>
-        member.memberId === memberIdToUpdate ? { ...member, ...updates } : member,
-      ),
-    )
+    if (!memberIdToUpdate) throw new Error("This account is not linked to a roster member.")
 
-    if (memberIdToUpdate) {
-      void supabase.from("profiles").update({
-        preferred_name: updates.name,
-        bio: updates.bio ?? updates.notes,
-        personal_email: updates.personalEmail,
-        phone: updates.phone,
-        photo_crop: updates.photoCrop,
-      }).eq("member_id", memberIdToUpdate)
-
-      void supabase.from("members").update({
-        preferred_name: updates.name,
-        family: updates.family,
-        majors: updates.major,
-        graduation_date: updates.year,
-        notes: updates.notes,
-      }).eq("member_id", memberIdToUpdate)
+    let photoPath = brothers.find((member) => member.memberId === memberIdToUpdate)?.photoPath || ""
+    if (photoFile) {
+      const extension = photoFile.name.split(".").pop()?.replace(/[^a-zA-Z0-9]/g, "") || "jpg"
+      photoPath = `${memberIdToUpdate}/${Date.now()}.${extension}`
+      const { error: uploadError } = await supabase.storage
+        .from("profile-pictures")
+        .upload(photoPath, photoFile, { upsert: false, contentType: photoFile.type })
+      if (uploadError) throw new Error(`Photo upload failed: ${uploadError.message}`)
     }
+
+    const profileUpdates: Record<string, unknown> = {
+      preferred_name: updates.name,
+      bio: updates.bio,
+      personal_email: updates.personalEmail,
+      phone: updates.phone,
+      photo_crop: updates.photoCrop,
+    }
+    if (photoFile) profileUpdates.photo_path = photoPath
+    const { data: savedProfile, error: saveError } = await supabase
+      .from("profiles")
+      .update(profileUpdates)
+      .eq("member_id", memberIdToUpdate)
+      .select("member_id,photo_path")
+      .maybeSingle()
+
+    if (saveError) throw new Error(`Profile save failed: ${saveError.message}`)
+    if (!savedProfile) throw new Error("The profile was not updated. Check that this account can edit its linked profile.")
+
+    let photoUrl: string | undefined
+    if (photoPath) {
+      const { data: signedPhoto, error: signedUrlError } = await supabase.storage
+        .from("profile-pictures")
+        .createSignedUrl(photoPath, 3600)
+      if (!signedUrlError) photoUrl = signedPhoto?.signedUrl
+    }
+
+    setBrothers((current) => current.map((member) =>
+      member.memberId === memberIdToUpdate
+        ? { ...member, ...updates, photoPath, photoUrl: photoUrl || member.photoUrl }
+        : member,
+    ))
+    if (updates.name) setCurrentMemberName(updates.name)
   }
 
-  const handleAddBrother = (brother: Brother) => {
-    setBrothers((current) => [...current, brother])
-    void supabase.from("members").insert({
+  const handleAddBrother = async (brother: Brother) => {
+    const { error } = await supabase.from("members").insert({
       member_id: brother.memberId,
       full_name: brother.name,
       family: brother.family,
@@ -1917,20 +2577,60 @@ export default function App() {
       graduation_date: brother.year,
       email: brother.schoolEmail,
       status: "active",
-      points: String(brother.points),
-      preferred_name: brother.name,
       public_profile_consent: false,
     })
+    if (error) throw new Error(`Member could not be added: ${error.message}`)
+    setBrothers((current) => [...current, brother])
   }
 
-  const handleAddFamily = (family: { name: string; symbol: string }) => {
+  const handleUpdateBrother = async (memberId: string, draft: MemberAdminDraft) => {
+    const { data, error } = await supabase.from("members").update({
+      full_name: draft.name,
+      family: draft.family,
+      majors: draft.major,
+      graduation_date: draft.year,
+      email: draft.schoolEmail,
+      status: draft.status,
+      points: String(draft.points),
+      board_position: draft.boardPosition || null,
+      committee_team: draft.committeeTeam || null,
+    }).eq("member_id", memberId).select("member_id").maybeSingle()
+    if (error) throw new Error(`Member update failed: ${error.message}`)
+    if (!data) throw new Error("No member row was updated. Check board permissions and the member ID.")
+    setBrothers((current) => current.map((member) => member.memberId !== memberId ? member : {
+      ...member,
+      name: draft.name,
+      family: draft.family,
+      major: draft.major,
+      year: draft.year,
+      schoolEmail: draft.schoolEmail,
+      status: draft.status,
+      active: isActiveStatus(draft.status),
+      points: draft.points,
+      boardPosition: draft.boardPosition,
+      committeeTeam: draft.committeeTeam,
+    }))
+  }
+
+  const handleArchiveBrother = async (memberId: string) => {
+    const { data, error } = await supabase.from("members").update({ status: "Inactive" })
+      .eq("member_id", memberId).select("member_id").maybeSingle()
+    if (error) throw new Error(`Member could not be archived: ${error.message}`)
+    if (!data) throw new Error("No member row was updated. Check board permissions and the member ID.")
+    setBrothers((current) => current.map((member) => member.memberId === memberId
+      ? { ...member, status: "Inactive", active: false }
+      : member,
+    ))
+  }
+
+  const handleAddFamily = async (family: { name: string; symbol: string }) => {
+    const { error } = await supabase.from("families").insert({ name: family.name, symbol: family.symbol })
+    if (error) throw new Error(`Family could not be added: ${error.message}`)
     setFamilies((current) => [...current, family])
-    void supabase.from("families").insert({ name: family.name, symbol: family.symbol })
   }
 
-  const handleAddEvent = (event: EventItem) => {
-    setEvents((current) => [...current, event])
-    void supabase.from("events").insert({
+  const handleAddEvent = async (event: EventItem) => {
+    const { data, error } = await supabase.from("events").insert({
       name: event.name,
       month: event.month,
       day: event.day,
@@ -1938,15 +2638,79 @@ export default function App() {
       place: event.place,
       type: event.type,
       detail: event.detail,
-    })
+      starts_at: event.startsAt || null,
+    }).select("id").single()
+    if (error) throw new Error(`Event could not be added: ${error.message}`)
+    setEvents((current) => [...current, { ...event, id: data.id }])
+  }
+
+  const handleUpdateEvent = async (event: EventItem) => {
+    if (!event.id) throw new Error("This event has no database ID and cannot be edited safely.")
+    const { data, error } = await supabase.from("events").update({
+      name: event.name,
+      month: event.month,
+      day: event.day,
+      time: event.time,
+      place: event.place,
+      type: event.type,
+      detail: event.detail,
+      starts_at: event.startsAt || null,
+    }).eq("id", event.id).select("id").maybeSingle()
+    if (error) throw new Error(`Event update failed: ${error.message}`)
+    if (!data) throw new Error("No event row was updated. Check board permissions.")
+    setEvents((current) => current.map((item) => item.id === event.id ? event : item))
+  }
+
+  const handleDeleteEvent = async (eventId: string) => {
+    const { data, error } = await supabase.from("events").delete().eq("id", eventId).select("id").maybeSingle()
+    if (error) throw new Error(`Event cancellation failed: ${error.message}`)
+    if (!data) throw new Error("No event row was cancelled. Check board permissions.")
+    setEvents((current) => current.filter((event) => event.id !== eventId))
+  }
+
+  const handleSetLineage = async (bigMemberId: string, littleMemberId: string, action: LineageAction) => {
+    if (bigMemberId === littleMemberId) throw new Error("A member cannot be their own Big or Little.")
+    const alreadyExists = lineage.some((edge) => edge.bigMemberId === bigMemberId && edge.littleMemberId === littleMemberId)
+    if (action === "add" && alreadyExists) throw new Error("That Big/Little relationship already exists.")
+    if (action === "remove" && !alreadyExists) return
+
+    if (action === "add") {
+      const adjacency = new Map<string, string[]>()
+      for (const edge of lineage) adjacency.set(edge.bigMemberId, [...(adjacency.get(edge.bigMemberId) || []), edge.littleMemberId])
+      const stack = [littleMemberId]
+      const visited = new Set<string>()
+      while (stack.length) {
+        const node = stack.pop()!
+        if (node === bigMemberId) throw new Error("That link would create a cycle in the family tree.")
+        if (visited.has(node)) continue
+        visited.add(node)
+        stack.push(...(adjacency.get(node) || []))
+      }
+      const { error } = await supabase.from("lineage").insert({ big_member_id: bigMemberId, little_member_id: littleMemberId })
+      if (error) throw new Error(`Relationship could not be added: ${error.message}`)
+      setLineage((current) => [...current, { bigMemberId, littleMemberId }])
+      return
+    }
+
+    const { data, error } = await supabase.from("lineage").delete()
+      .eq("big_member_id", bigMemberId)
+      .eq("little_member_id", littleMemberId)
+      .select("big_member_id")
+      .maybeSingle()
+    if (error) throw new Error(`Relationship could not be removed: ${error.message}`)
+    if (!data) throw new Error("No relationship row was removed. Check board permissions.")
+    setLineage((current) => current.filter((edge) => !(edge.bigMemberId === bigMemberId && edge.littleMemberId === littleMemberId)))
   }
 
   const publicContent = useMemo(() => {
+    if (dataLoading && publicPage !== "contact") {
+      return <main className="page-main"><div className="app-loading"><span>Loading chapter information…</span></div></main>
+    }
     if (publicPage === "events") return <EventsPublic events={events} />
     if (publicPage === "brothers") return <BrothersPublic brothers={brothers} />
     if (publicPage === "contact") return <Contact />
-    return <Home setPage={setPublicPage} events={events} values={seedValues} />
-  }, [brothers, events, publicPage])
+    return <Home setPage={setPublicPage} events={events} values={initialValues} />
+  }, [brothers, dataLoading, events, publicPage])
 
   if (role !== "public") {
     return (
@@ -1960,16 +2724,25 @@ export default function App() {
           setPublicPage("home")
           setCurrentMemberId(null)
           setCurrentMemberName("Brother")
+          setAccessNotice("")
         }}
         brothers={brothers}
         families={families}
         events={events}
+        lineage={lineage}
+        dataError={dataError}
+        dataLoading={dataLoading}
         memberId={currentMemberId}
         memberName={currentMemberName}
         onSaveBrother={handleSaveBrother}
         onAddBrother={handleAddBrother}
+        onUpdateBrother={handleUpdateBrother}
+        onArchiveBrother={handleArchiveBrother}
         onAddFamily={handleAddFamily}
         onAddEvent={handleAddEvent}
+        onUpdateEvent={handleUpdateEvent}
+        onDeleteEvent={handleDeleteEvent}
+        onSetLineage={handleSetLineage}
       />
     )
   }
@@ -1981,6 +2754,13 @@ export default function App() {
         setPage={setPublicPage}
         onLogin={() => setShowLogin(true)}
       />
+      {accessNotice && (
+        <div className="access-notice" role="status">
+          <span>{accessNotice}</span>
+          <button type="button" onClick={() => void supabase.auth.signOut()}>Sign out</button>
+        </div>
+      )}
+      {dataError && <p className="data-error public-data-error" role="alert">Chapter data could not be loaded: {dataError}</p>}
       {publicContent}
       <Footer setPage={setPublicPage} />
       {showLogin && (
