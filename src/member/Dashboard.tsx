@@ -2,7 +2,13 @@ import { useState } from "react"
 import { ArrowRight, Clock3, MapPin, Search } from "lucide-react"
 import type { Brother, EventItem, MemberPage } from "../data"
 import { hasRequiredRole, type Role } from "../security"
-import { normalizeName } from "../lib/roster"
+import { isAlumniStatus, normalizeName } from "../lib/roster"
+import {
+  graduationYearOptions,
+  matchesPracticeFilters,
+  normalizePracticeInterest,
+  practiceInterestOptions,
+} from "../lib/practice"
 import { Avatar, Crest, FamilyMark, Tag } from "../components/Brand"
 import { MemberHeading } from "./MemberHeading"
 
@@ -22,18 +28,30 @@ export function Dashboard({
   member: Brother | null
 }) {
   const [query, setQuery] = useState("")
+  const [practiceFilter, setPracticeFilter] = useState("all")
+  const [graduationFilter, setGraduationFilter] = useState("all")
+  const [statusFilter, setStatusFilter] = useState("all")
   const canSeePersonalContact = hasRequiredRole(role, "board")
   const displayName = memberName || "Brother"
+  const practiceOptions = practiceInterestOptions(brothers)
+  const graduationOptions = graduationYearOptions(brothers)
+  const hasActiveFilters =
+    practiceFilter !== "all" || graduationFilter !== "all" || statusFilter !== "all"
   const todayLabel = new Intl.DateTimeFormat("en-US", {
     weekday: "long",
     month: "long",
     day: "numeric",
   }).format(new Date())
-  const filteredBrothers = brothers.filter((brother) =>
-    normalizeName(
-      `${brother.name} ${brother.major} ${brother.family} ${brother.year}`,
-    ).includes(normalizeName(query)),
-  )
+  const filteredBrothers = brothers.filter((brother) => {
+    if (statusFilter === "active" && !brother.active) return false
+    if (statusFilter === "alumni" && !isAlumniStatus(brother.status)) return false
+    if (!matchesPracticeFilters(brother, practiceFilter, graduationFilter)) {
+      return false
+    }
+    return normalizeName(
+      `${brother.name} ${brother.major} ${brother.family} ${brother.year} ${normalizePracticeInterest(brother.practiceInterest)}`,
+    ).includes(normalizeName(query))
+  })
 
   return (
     <main className="member-main">
@@ -154,7 +172,9 @@ export function Dashboard({
                 <h2>Brother directory</h2>
                 <p>Current chapter members and standing.</p>
               </div>
-              <div className="search-box">
+            </div>
+            <div className="filter-bar">
+              <div className="search-box directory-search">
                 <Search size={15} aria-hidden="true" />
                 <input
                   aria-label="Search brothers"
@@ -163,6 +183,58 @@ export function Dashboard({
                   onChange={(event) => setQuery(event.target.value)}
                 />
               </div>
+              <label className="filter-select">
+                <span>Practice area</span>
+                <select
+                  value={practiceFilter}
+                  onChange={(event) => setPracticeFilter(event.target.value)}
+                >
+                  <option value="all">All practice areas</option>
+                  {practiceOptions.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="filter-select">
+                <span>Graduation year</span>
+                <select
+                  value={graduationFilter}
+                  onChange={(event) => setGraduationFilter(event.target.value)}
+                >
+                  <option value="all">All years</option>
+                  {graduationOptions.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="filter-select">
+                <span>Standing</span>
+                <select
+                  value={statusFilter}
+                  onChange={(event) => setStatusFilter(event.target.value)}
+                >
+                  <option value="all">All members</option>
+                  <option value="active">Active</option>
+                  <option value="alumni">Alumni</option>
+                </select>
+              </label>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  className="text-button filter-clear"
+                  onClick={() => {
+                    setPracticeFilter("all")
+                    setGraduationFilter("all")
+                    setStatusFilter("all")
+                  }}
+                >
+                  Clear filters
+                </button>
+              )}
             </div>
             <div className="directory-grid">
               {filteredBrothers.map((brother) => (
@@ -181,6 +253,9 @@ export function Dashboard({
                     {[brother.major, brother.year].filter(Boolean).join(" · ") ||
                       "Member details not provided"}
                   </p>
+                  {brother.practiceInterest && (
+                    <p className="member-interest">{brother.practiceInterest}</p>
+                  )}
                   {brother.schoolEmail && <p>{brother.schoolEmail}</p>}
                   {canSeePersonalContact && brother.personalEmail && (
                     <p>{brother.personalEmail}</p>
@@ -201,7 +276,11 @@ export function Dashboard({
                 </article>
               ))}
               {filteredBrothers.length === 0 && (
-                <p className="empty-state">No members match “{query}”.</p>
+                <p className="empty-state">
+                  {query.trim()
+                    ? `No members match “${query.trim()}”.`
+                    : "No members match these filters."}
+                </p>
               )}
             </div>
           </section>

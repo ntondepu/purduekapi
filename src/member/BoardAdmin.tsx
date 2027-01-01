@@ -8,6 +8,7 @@ import type {
   MemberAdminDraft,
 } from "../data"
 import { hasRequiredRole, type Role } from "../security"
+import { PRACTICE_AREA_SUGGESTIONS } from "../lib/practice"
 import { Avatar, Tag } from "../components/Brand"
 import { MemberHeading } from "./MemberHeading"
 import { ForbiddenPage } from "./ForbiddenPage"
@@ -87,11 +88,13 @@ function PointsAdminRow({
 function MemberAdminRow({
   brother,
   families,
+  interestsReady,
   onSave,
   onArchive,
 }: {
   brother: Brother
   families: { name: string; symbol: string }[]
+  interestsReady: boolean
   onSave: (memberId: string, draft: MemberAdminDraft) => Promise<void>
   onArchive: (memberId: string) => Promise<void>
 }) {
@@ -105,6 +108,7 @@ function MemberAdminRow({
     points: brother.points,
     boardPosition: brother.boardPosition || "",
     committeeTeam: brother.committeeTeam || "",
+    practiceInterest: brother.practiceInterest || "",
   }
   const [draft, setDraft] = useState(initialDraft)
   const [editing, setEditing] = useState(false)
@@ -122,6 +126,7 @@ function MemberAdminRow({
         points: brother.points,
         boardPosition: brother.boardPosition || "",
         committeeTeam: brother.committeeTeam || "",
+        practiceInterest: brother.practiceInterest || "",
       }),
     [brother],
   )
@@ -326,7 +331,33 @@ function MemberAdminRow({
                     }
                   />
                 </label>
+                <label>
+                  Practice interest
+                  <input
+                    list="admin-practice-area-suggestions"
+                    placeholder="e.g. Constitutional Law"
+                    value={draft.practiceInterest}
+                    disabled={!interestsReady}
+                    onChange={(event) =>
+                      setDraft((current) => ({
+                        ...current,
+                        practiceInterest: event.target.value,
+                      }))
+                    }
+                  />
+                </label>
               </div>
+              <datalist id="admin-practice-area-suggestions">
+                {PRACTICE_AREA_SUGGESTIONS.map((area) => (
+                  <option key={area} value={area} />
+                ))}
+              </datalist>
+              {!interestsReady && (
+                <p className="field-hint">
+                  Run the member_interests migration in Supabase to enable
+                  practice areas.
+                </p>
+              )}
               {error && (
                 <p className="form-error" role="alert">
                   {error}
@@ -529,6 +560,7 @@ export function BoardAdmin({
   families,
   lineage,
   events,
+  interestsReady,
   onAddBrother,
   onUpdateBrother,
   onArchiveBrother,
@@ -543,6 +575,7 @@ export function BoardAdmin({
   families: { name: string; symbol: string }[]
   lineage: LineageEdge[]
   events: EventItem[]
+  interestsReady: boolean
   onAddBrother: (brother: Brother) => Promise<void>
   onUpdateBrother: (memberId: string, draft: MemberAdminDraft) => Promise<void>
   onArchiveBrother: (memberId: string) => Promise<void>
@@ -570,6 +603,7 @@ export function BoardAdmin({
   const [newBrotherYear, setNewBrotherYear] = useState("")
   const [newBrotherEmail, setNewBrotherEmail] = useState("")
   const [newBrotherFamily, setNewBrotherFamily] = useState(families[0]?.name ?? "")
+  const [newBrotherPractice, setNewBrotherPractice] = useState("")
   const [newEventName, setNewEventName] = useState("")
   const [newEventDate, setNewEventDate] = useState(new Date().toISOString().slice(0, 10))
   const [newEventTime, setNewEventTime] = useState("")
@@ -630,12 +664,14 @@ export function BoardAdmin({
         schoolEmail: newBrotherEmail.trim(),
         personalEmail: "",
         phone: "",
+        practiceInterest: newBrotherPractice.trim(),
       })
       setNewBrotherId("")
       setNewBrotherName("")
       setNewBrotherMajor("")
       setNewBrotherYear("")
       setNewBrotherEmail("")
+      setNewBrotherPractice("")
       setActionSuccess("Member record added to Supabase.")
     } catch (error) {
       setActionError(
@@ -808,6 +844,7 @@ export function BoardAdmin({
                         points,
                         boardPosition: member.boardPosition || "",
                         committeeTeam: member.committeeTeam || "",
+                        practiceInterest: member.practiceInterest || "",
                       })
                     }}
                   />
@@ -834,6 +871,7 @@ export function BoardAdmin({
                     key={brother.memberId}
                     brother={brother}
                     families={families}
+                    interestsReady={interestsReady}
                     onSave={onUpdateBrother}
                     onArchive={onArchiveBrother}
                   />
@@ -951,6 +989,14 @@ export function BoardAdmin({
                 aria-label="School email"
                 value={newBrotherEmail}
                 onChange={(event) => setNewBrotherEmail(event.target.value)}
+              />
+              <input
+                placeholder="Practice interest (optional)"
+                aria-label="Practice interest"
+                list="admin-practice-area-suggestions"
+                value={newBrotherPractice}
+                disabled={!interestsReady}
+                onChange={(event) => setNewBrotherPractice(event.target.value)}
               />
               <select
                 aria-label="Family"

@@ -11,6 +11,7 @@ import {
 import { type Role } from "./security"
 import { isSupabaseConfigured, supabase } from "./supabaseClient"
 import { isActiveStatus } from "./lib/roster"
+import { isMissingRelationError, normalizePracticeInterest } from "./lib/practice"
 import { PublicHeader } from "./components/PublicHeader"
 import { Footer } from "./components/Footer"
 import { LoginModal } from "./components/LoginModal"
@@ -37,9 +38,26 @@ export default function App() {
   const [dataError, setDataError] = useState("")
   const [accessNotice, setAccessNotice] = useState("")
   const [dataLoading, setDataLoading] = useState(true)
+  const [interestsReady, setInterestsReady] = useState(false)
 
   useEffect(() => {
     let isMounted = true
+
+    const loadPracticeInterests = async () => {
+      const { data, error } = await supabase
+        .from("member_interests")
+        .select("member_id,practice_interest")
+      if (error) {
+        return { map: new Map<string, string>(), ready: false }
+      }
+      const map = new Map<string, string>()
+      for (const row of (data || []) as any[]) {
+        const memberId = String(row.member_id ?? "")
+        const value = normalizePracticeInterest(row.practice_interest)
+        if (memberId && value) map.set(memberId, value)
+      }
+      return { map, ready: true }
+    }
 
     const loadPublicData = async () => {
       setDataLoading(true)
@@ -70,6 +88,10 @@ export default function App() {
 
       if (!isMounted) return
 
+      const interests = await loadPracticeInterests()
+      if (!isMounted) return
+      setInterestsReady(interests.ready)
+
       setBrothers(
         (publicRows || []).map((row: any) => {
           return {
@@ -92,6 +114,7 @@ export default function App() {
             committeeTeam: row.committee_team || "",
             isFounder: Boolean(row.is_founder),
             publicProfileConsent: true,
+            practiceInterest: interests.map.get(String(row.public_id)) || "",
           }
         }),
       )
@@ -205,6 +228,10 @@ export default function App() {
 
       if (!isMounted) return
 
+      const interests = await loadPracticeInterests()
+      if (!isMounted) return
+      setInterestsReady(interests.ready)
+
       let nextBrothers = (directoryRows || []).map((row: any) => {
         return {
           memberId: row.member_id,
@@ -226,6 +253,7 @@ export default function App() {
           committeeTeam: row.committee_team || "",
           isFounder: Boolean(row.is_founder),
           publicProfileConsent: Boolean(row.public_profile_consent),
+          practiceInterest: interests.map.get(String(row.member_id)) || "",
         }
       })
 
@@ -363,6 +391,19 @@ export default function App() {
         "The profile was not updated. Check that this account can edit its linked profile.",
       )
 
+    if (updates.practiceInterest !== undefined && interestsReady) {
+      const { error: interestError } = await supabase
+        .from("member_interests")
+        .upsert({
+          member_id: memberIdToUpdate,
+          practice_interest: normalizePracticeInterest(updates.practiceInterest),
+          updated_at: new Date().toISOString(),
+        })
+      if (interestError && !isMissingRelationError(interestError)) {
+        throw new Error(`Practice interest save failed: ${interestError.message}`)
+      }
+    }
+
     let photoUrl: string | undefined
     if (photoPath) {
       const { data: signedPhoto, error: signedUrlError } = await supabase.storage
@@ -393,6 +434,18 @@ export default function App() {
       public_profile_consent: false,
     })
     if (error) throw new Error(`Member could not be added: ${error.message}`)
+    if (brother.practiceInterest && interestsReady) {
+      const { error: interestError } = await supabase
+        .from("member_interests")
+        .upsert({
+          member_id: brother.memberId,
+          practice_interest: normalizePracticeInterest(brother.practiceInterest),
+          updated_at: new Date().toISOString(),
+        })
+      if (interestError && !isMissingRelationError(interestError)) {
+        throw new Error(`Practice interest save failed: ${interestError.message}`)
+      }
+    }
     setBrothers((current) => [...current, brother])
   }
 
@@ -418,6 +471,18 @@ export default function App() {
       throw new Error(
         "No member row was updated. Check board permissions and the member ID.",
       )
+    if (interestsReady) {
+      const { error: interestError } = await supabase
+        .from("member_interests")
+        .upsert({
+          member_id: memberId,
+          practice_interest: normalizePracticeInterest(draft.practiceInterest),
+          updated_at: new Date().toISOString(),
+        })
+      if (interestError && !isMissingRelationError(interestError)) {
+        throw new Error(`Practice interest update failed: ${interestError.message}`)
+      }
+    }
     setBrothers((current) =>
       current.map((member) =>
         member.memberId !== memberId
@@ -434,6 +499,7 @@ export default function App() {
               points: draft.points,
               boardPosition: draft.boardPosition,
               committeeTeam: draft.committeeTeam,
+              practiceInterest: normalizePracticeInterest(draft.practiceInterest),
             },
       ),
     )
@@ -627,6 +693,7 @@ export default function App() {
         lineage={lineage}
         dataError={dataError}
         dataLoading={dataLoading}
+        interestsReady={interestsReady}
         memberId={currentMemberId}
         memberName={currentMemberName}
         onSaveBrother={handleSaveBrother}

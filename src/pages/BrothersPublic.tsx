@@ -2,16 +2,29 @@ import { useState } from "react"
 import { ArrowRight, Search, UsersRound } from "lucide-react"
 import type { Brother } from "../data"
 import { isAlumniStatus, normalizeName } from "../lib/roster"
+import {
+  graduationYearOptions,
+  matchesPracticeFilters,
+  normalizePracticeInterest,
+  practiceInterestOptions,
+} from "../lib/practice"
 import { Avatar, Tag } from "../components/Brand"
 
 export function BrothersPublic({ brothers }: { brothers: Brother[] }) {
   const [query, setQuery] = useState("")
+  const [practiceFilter, setPracticeFilter] = useState("all")
+  const [graduationFilter, setGraduationFilter] = useState("all")
+  const practiceOptions = practiceInterestOptions(brothers)
+  const graduationOptions = graduationYearOptions(brothers)
+  const hasActiveFilters = practiceFilter !== "all" || graduationFilter !== "all"
+
   const matchesQuery = (brother: Brother) =>
     normalizeName(
       `${brother.name} ${brother.major} ${brother.boardPosition || ""} ${
         brother.committeeTeam || ""
-      }`,
-    ).includes(normalizeName(query))
+      } ${normalizePracticeInterest(brother.practiceInterest)}`,
+    ).includes(normalizeName(query)) &&
+    matchesPracticeFilters(brother, practiceFilter, graduationFilter)
 
   const boardMembers = brothers.filter(
     (brother) => brother.boardPosition && matchesQuery(brother),
@@ -51,6 +64,9 @@ export function BrothersPublic({ brothers }: { brothers: Brother[] }) {
           {[brother.major, brother.committeeTeam].filter(Boolean).join(" · ") ||
             "Executive board"}
         </p>
+        {brother.practiceInterest && (
+          <p className="member-interest">{brother.practiceInterest}</p>
+        )}
       </div>
     </article>
   )
@@ -75,6 +91,9 @@ export function BrothersPublic({ brothers }: { brothers: Brother[] }) {
             <span className="member-team"> · {brother.committeeTeam}</span>
           )}
         </p>
+        {brother.practiceInterest && (
+          <p className="member-interest">{brother.practiceInterest}</p>
+        )}
       </div>
     </article>
   )
@@ -114,15 +133,59 @@ export function BrothersPublic({ brothers }: { brothers: Brother[] }) {
       ) : (
         <>
           <div className="container directory-search-row">
-            <label className="search-box directory-search">
-              <Search size={16} aria-hidden="true" />
-              <input
-                aria-label="Search public members"
-                placeholder="Search people, roles, or teams"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </label>
+            <div className="directory-filters">
+              <label className="search-box directory-search">
+                <Search size={16} aria-hidden="true" />
+                <input
+                  aria-label="Search public members"
+                  placeholder="Search people, roles, or teams"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+              </label>
+              <div className="filter-selects" role="group" aria-label="Filter directory">
+                <label className="filter-select">
+                  <span>Practice area</span>
+                  <select
+                    value={practiceFilter}
+                    onChange={(event) => setPracticeFilter(event.target.value)}
+                  >
+                    <option value="all">All practice areas</option>
+                    {practiceOptions.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="filter-select">
+                  <span>Graduation year</span>
+                  <select
+                    value={graduationFilter}
+                    onChange={(event) => setGraduationFilter(event.target.value)}
+                  >
+                    <option value="all">All years</option>
+                    {graduationOptions.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    className="text-button filter-clear"
+                    onClick={() => {
+                      setPracticeFilter("all")
+                      setGraduationFilter("all")
+                    }}
+                  >
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
 
           <section className="page-section">

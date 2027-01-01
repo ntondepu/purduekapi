@@ -32,6 +32,7 @@ export type Brother = {
   committeeTeam?: string
   isFounder?: boolean
   publicProfileConsent?: boolean
+  practiceInterest?: string
 }
 
 export type EventItem = {
@@ -70,6 +71,7 @@ export type MemberAdminDraft = {
   points: number
   boardPosition: string
   committeeTeam: string
+  practiceInterest: string
 }
 
 // Public-facing chapter copy, not member or event records.

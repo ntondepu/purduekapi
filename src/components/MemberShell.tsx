@@ -60,6 +60,7 @@ export function MemberShell({
   events,
   dataError,
   dataLoading,
+  interestsReady,
   memberId,
   memberName,
   onSaveBrother,
@@ -82,6 +83,7 @@ export function MemberShell({
   events: EventItem[]
   dataError: string
   dataLoading: boolean
+  interestsReady: boolean
   memberId: string | null
   memberName: string
   onSaveBrother: (
@@ -181,6 +183,15 @@ export function MemberShell({
               </option>
             ))}
           </select>
+          <button
+            type="button"
+            className="mobile-logout"
+            onClick={logout}
+            aria-label="Log out"
+            title="Log out"
+          >
+            <ExternalLink size={16} aria-hidden="true" />
+          </button>
         </div>
         {dataError && (
           <p className="data-error member-data-error" role="alert">
@@ -212,6 +223,7 @@ export function MemberShell({
                 role={role}
                 brother={currentBrother}
                 families={families}
+                interestsReady={interestsReady}
                 onSave={(updates, photoFile) =>
                   onSaveBrother(updates, memberId, currentBrother.name, photoFile)
                 }
@@ -223,6 +235,7 @@ export function MemberShell({
                 brothers={brothers}
                 families={families}
                 events={events}
+                interestsReady={interestsReady}
                 onAddBrother={onAddBrother}
                 onUpdateBrother={onUpdateBrother}
                 onArchiveBrother={onArchiveBrother}

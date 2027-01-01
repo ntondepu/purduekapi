@@ -2,6 +2,7 @@ import { useState } from "react"
 import { Check, LockKeyhole } from "lucide-react"
 import type { Brother } from "../data"
 import { hasRequiredRole, type Role } from "../security"
+import { PRACTICE_AREA_SUGGESTIONS } from "../lib/practice"
 import { Avatar, Tag } from "../components/Brand"
 import { MemberHeading } from "./MemberHeading"
 
@@ -9,11 +10,13 @@ export function Profile({
   role,
   brother,
   families,
+  interestsReady,
   onSave,
 }: {
   role: Exclude<Role, "public">
   brother: Brother
   families: { name: string; symbol: string }[]
+  interestsReady: boolean
   onSave: (updates: Partial<Brother>, photoFile?: File | null) => Promise<void>
 }) {
   const [saved, setSaved] = useState(false)
@@ -69,6 +72,9 @@ export function Profile({
             phone: String(form.get("phone") ?? brother.phone),
             photoCrop,
             bio: String(form.get("notes") ?? brother.bio ?? ""),
+            practiceInterest: String(
+              form.get("practice_interest") ?? brother.practiceInterest ?? "",
+            ).trim(),
           }
           setSaving(true)
           setSaveError("")
@@ -211,7 +217,30 @@ export function Profile({
               defaultValue={brother.year}
               disabled
             />
+            <label className="field">
+              <span>
+                Practice interest <Tag tone="blue">Public</Tag>
+              </span>
+              <input
+                name="practice_interest"
+                list="practice-area-suggestions"
+                defaultValue={brother.practiceInterest || ""}
+                placeholder="e.g. Constitutional Law"
+                disabled={!interestsReady}
+              />
+              {!interestsReady && (
+                <small className="field-hint">
+                  Run the member_interests migration in Supabase to enable
+                  practice areas.
+                </small>
+              )}
+            </label>
           </div>
+          <datalist id="practice-area-suggestions">
+            {PRACTICE_AREA_SUGGESTIONS.map((area) => (
+              <option key={area} value={area} />
+            ))}
+          </datalist>
           <label className="field">
             <span>
               Bio <Tag tone="navy">Private</Tag>
