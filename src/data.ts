@@ -46,6 +46,32 @@ export type EventItem = {
   detail: string
 }
 
+export type PublicPage = "home" | "recruitment" | "events" | "brothers" | "contact"
+
+export type MemberPage =
+  | "dashboard"
+  | "events"
+  | "families"
+  | "profile"
+  | "admin"
+  | "settings"
+
+export type LineageEdge = { bigMemberId: string; littleMemberId: string }
+
+export type LineageAction = "add" | "remove"
+
+export type MemberAdminDraft = {
+  name: string
+  family: string
+  major: string
+  year: string
+  schoolEmail: string
+  status: string
+  points: number
+  boardPosition: string
+  committeeTeam: string
+}
+
 // Public-facing chapter copy, not member or event records.
 export const initialValues = [
   {
